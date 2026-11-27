@@ -78,6 +78,11 @@ tr.cl{cursor:pointer}
 .ni:hover{background:var(--ac2);color:var(--ac)}.ni.act{background:var(--ac);color:#fff}
 .usr{padding:10px 12px;border-radius:12px;background:var(--ac2);margin-bottom:4px}.usr b{display:block;font-size:13px}.usr span{font-size:11px;color:var(--mut)}
 @media(max-width:860px){#shell{flex-direction:column}#side{width:auto;height:auto;position:static;flex-direction:row;align-items:center;overflow-x:auto;border-left:0;border-bottom:1px solid var(--bd)}.ni{white-space:nowrap;width:auto}}
+.dgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:12px;margin-bottom:14px}
+.ml{list-style:none;padding:0;margin:0}.ml li{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid var(--bd)}.ml li:last-child{border:0}
+.ms{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}.ms div{background:var(--ac2);border-radius:12px;padding:8px;text-align:center}.ms b{display:block;font-size:20px}.ms span{font-size:11px;color:var(--mut)}
+.al{display:flex;gap:8px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--bd)}.al.bad{color:var(--bad)}.al.warn{color:var(--warn)}
+.chb canvas{max-width:100%}
 </style>
 </head>
 <body>
@@ -114,17 +119,11 @@ tr.cl{cursor:pointer}
     <div class="fld">من تاريخ<input type="date" id="from"></div>
     <div class="fld">إلى تاريخ<input type="date" id="to"></div>
     <div class="sp"></div>
-    <div class="fld">بداية الدوام (افتراضي)<input type="time" id="s_start" value="09:00"></div>
-    <div class="fld">ساعات الدوام (افتراضي)<input type="number" id="s_h" value="8" min="1" max="16"></div>
-    <div class="fld">سماحية (دقيقة)<input type="number" id="s_g" value="15" min="0" max="120"></div>
     <button id="reset">مسح الفلاتر</button>
   </div>
   <div class="kpis" id="kpis"></div>
-  <div class="charts">
-    <div class="card"><h3>الحضور اليومي</h3><div class="chb"><canvas id="c1"></canvas></div></div>
-    <div class="card"><h3>توزيع الحالات</h3><div class="chb"><canvas id="c2"></canvas></div></div>
-  </div>
-  <div class="bar card hide" id="paycfg" style="padding:12px 14px"><div class="fld">خصم ساعة التأخير (افتراضي)<input type="number" id="pc_rate" min="0" step="any"></div><div class="fld">العملة<input id="pc_cur" style="width:90px;min-width:0"></div><div class="fld">خصم الغياب<select id="pc_abs"><option value="none">بدون خصم</option><option value="day">اليوم = الراتب ÷ عدد الأيام</option></select></div><div class="fld">عدد أيام الشهر<input type="number" id="pc_div" min="1" max="31" style="width:80px;min-width:0"></div><div class="fld">معامل الإضافي (0 = بدون)<input type="number" id="pc_ot" min="0" step="0.25" style="width:100px;min-width:0"></div><div class="fld">معامل العمل يوم الإجازة<input type="number" id="pc_ot2" min="0" step="0.25" placeholder="نفس الإضافي" style="width:120px;min-width:0"></div><div class="note" style="margin:0">يمكن تحديد خصم مختلف لكل موظف من تبويب "الموظفون"</div><button id="pxl">⬇ تصدير Excel</button><button id="slipall">🧾 قسائم الراتب PDF</button></div>
+  <div id="dashx"></div>
+  <div class="bar card hide" id="paycfg" style="padding:12px 14px"><div class="fld">خصم ساعة التأخير (افتراضي)<input type="number" id="pc_rate" min="0" step="any"></div><div class="fld">العملة<input id="pc_cur" style="width:90px;min-width:0"></div><div class="fld">خصم الغياب<select id="pc_abs"><option value="none">بدون خصم</option><option value="day">اليوم = الراتب ÷ عدد الأيام</option></select></div><div class="fld">عدد أيام الشهر<input type="number" id="pc_div" min="1" max="31" style="width:80px;min-width:0"></div><div class="fld">معامل الإضافي (0 = بدون)<input type="number" id="pc_ot" min="0" step="0.25" style="width:100px;min-width:0"></div><div class="fld">معامل العمل يوم الإجازة<input type="number" id="pc_ot2" min="0" step="0.25" placeholder="نفس الإضافي" style="width:120px;min-width:0"></div><div class="note" style="margin:0">يمكن تحديد خصم مختلف لكل موظف من تبويب "الموظفون"</div><button id="pxl">⬇ تصدير Excel</button><button id="slipall">🧾 قسائم الراتب PDF</button><div class="sp"></div><span id="pcdirty" class="note" style="color:var(--warn)"></span><button class="pri" id="pc_save" disabled>💾 حفظ الإعدادات</button><button id="pc_disc">تراجع</button></div>
   <div class="tabs hide"><button id="t1" class="act">ملخص الموظفين</button><button id="t2">السجل التفصيلي</button><button id="t3">الرواتب والخصومات</button></div>
   <div id="bulk" class="bar card hide" style="padding:10px 14px;align-items:center"></div>
   <div class="card"><div class="tw" id="tbl"></div><div class="note" id="note"></div></div>
@@ -237,27 +236,12 @@ function kpi(recs,emps){const R=recs.filter(r=>r.st!=='off'&&r.st!=='leave'),n=R
   return{emps:emps.length,n,rate:n?pr/n*100:0,late:lt,abs:ab,avg:hs.length?hs.reduce((a,r)=>a+r.h,0)/hs.length:0,ot:R.reduce((a,r)=>a+r.ot,0),ok:pr-lt,lv:recs.filter(r=>r.st==='leave').length}}
 
 function render(){fillShf();
-  const recs=filtered(),emps=aggEmp(recs),K=kpi(recs,emps);
-  $('#kpis').innerHTML=[
-    ['عدد الموظفين',K.emps,'',''],['إجمالي السجلات',K.n,'',''],['نسبة الحضور',K.rate.toFixed(1),'%','ok'],
-    ['مرات التأخير',K.late,'','late'],['أيام الغياب',K.abs,'','abs'],['متوسط ساعات العمل',K.avg.toFixed(1),'س',''],['ساعات إضافية',K.ot.toFixed(1),'س',''],['إجازات معتمدة',K.lv,'','']
-  ].map(([l,v,u,c])=>`<div class="card k ${c}"><div class="l">${l}</div><div class="v">${v} <small>${u}</small></div></div>`).join('');
+  const recs=filtered(),emps=aggEmp(recs),K=kpi(recs,emps),tab=S.tab;
   $('#sub').textContent=`${S.raw.length} سجل • ${new Set(S.raw.map(r=>r.name)).size} موظف`;
-  const pay=S.tab==='pay';$('.charts').classList.toggle('hide',pay);$('#paycfg').classList.toggle('hide',!pay);if(pay)payKpi();else charts(recs,K);table(recs,emps);
-}
-function charts(recs,K){
-  S.charts.forEach(c=>c.destroy());S.charts=[];
-  const cs=getComputedStyle(document.documentElement),tx=cs.getPropertyValue('--mut').trim(),gd=cs.getPropertyValue('--bd').trim();
-  Chart.defaults.font.family="Cairo,sans-serif";Chart.defaults.color=tx;
-  const d={};recs.forEach(r=>{if(r.st==='off'||r.st==='leave')return;(d[r.date]=d[r.date]||{ok:0,late:0,absent:0})[r.st]++});
-  const days=Object.keys(d).sort().slice(-31);
-  S.charts.push(new Chart($('#c1'),{type:'bar',data:{labels:days.map(x=>x.slice(5)),datasets:[
-    {label:'حاضر',data:days.map(x=>d[x].ok),backgroundColor:'#10b981'},
-    {label:'متأخر',data:days.map(x=>d[x].late),backgroundColor:'#f59e0b'},
-    {label:'غائب',data:days.map(x=>d[x].absent),backgroundColor:'#ef4444'}]},
-    options:{maintainAspectRatio:false,scales:{x:{stacked:true,grid:{display:false}},y:{stacked:true,grid:{color:gd},ticks:{precision:0}}},plugins:{legend:{position:'bottom',labels:{usePointStyle:true,boxWidth:8}}}}}));
-  S.charts.push(new Chart($('#c2'),{type:'doughnut',data:{labels:['حاضر','متأخر','غائب'],datasets:[{data:[K.ok,K.late,K.abs],backgroundColor:['#10b981','#f59e0b','#ef4444'],borderWidth:0}]},
-    options:{maintainAspectRatio:false,cutout:'68%',plugins:{legend:{position:'bottom',labels:{usePointStyle:true,boxWidth:8}}}}}))}
+  $('#kpis').classList.toggle('hide',tab!=='pay');$('#dashx').classList.toggle('hide',tab!=='emp');$('#paycfg').classList.toggle('hide',tab!=='pay');
+  if(tab==='pay')payKpi();else $('#kpis').innerHTML='';
+  if(tab==='emp')dashView(recs,emps,K);
+  table(recs,emps)}
 const COLS=[['name','الموظف'],['dept','القسم'],['days','أيام الحضور'],['late','التأخير'],['absent','الغياب'],['rate','نسبة الحضور'],['avgIn','متوسط الحضور'],['h','ساعات العمل'],['ot','إضافي']];
 function table(recs,emps){
   $('#t1').classList.toggle('act',S.tab==='emp');$('#t2').classList.toggle('act',S.tab==='rec');$('#t3').classList.toggle('act',S.tab==='pay');if(S.tab==='pay'){payTable();return}
@@ -361,8 +345,6 @@ $('#pdf').onclick=exportPDF;$('#pdf2').onclick=exportPay;
 const bind=(id,k)=>$('#'+id).addEventListener('input',e=>{S.f[k]=e.target.value;render()});
 bind('q','q');bind('dept','dept');bind('st','st');bind('from','from');bind('to','to');bind('shf','shift');
 $('#reset').onclick=()=>{S.f={q:'',dept:'',st:'',from:'',to:'',shift:''};['q','dept','st','from','to','shf'].forEach(i=>$('#'+i).value='');render()};
-function setCfg(){const [h,m]=($('#s_start').value||'09:00').split(':');S.set={start:+h*60+ +m,hours:+$('#s_h').value||8,grace:Math.max(0,+$('#s_g').value||0)};LS.set('att_set',S.set);if(S.raw.length)render()}
-['s_start','s_h','s_g'].forEach(i=>$('#'+i).addEventListener('input',setCfg));
 $('#t1').onclick=()=>{S.tab='emp';render()};$('#t2').onclick=()=>{S.tab='rec';render()};$('#t3').onclick=()=>{S.tab='pay';render()};
 $('#tbl').addEventListener('click',e=>{
   if(e.target.matches&&e.target.matches('input'))return;
@@ -395,7 +377,7 @@ function renderSide(){const c=S.co;
   $('#side').innerHTML=`<div style="text-align:center;padding:6px 4px 14px;border-bottom:1px solid var(--bd);margin-bottom:8px">${c.logo?`<img src="${c.logo}" alt="" style="max-height:64px;max-width:100%;object-fit:contain;border-radius:10px">`:'<div style="font-size:34px">🏢</div>'}<div style="font-weight:800;margin-top:6px;line-height:1.3">${esc(coName()||'اسم الشركة')}</div></div>`+
   NAV.filter(n=>allowed(n[3])).map(n=>`<button class="ni${S.nav===n[0]?' act':''}" data-n="${n[0]}"><span>${n[1]}</span>${n[2]}</button>`).join('')+
   `<div class="sp"></div><div class="usr"><b>${esc(S.me.name)}</b><span>${esc(ROLES[S.me.role]?ROLES[S.me.role][0]:'صلاحيات مخصصة')}</span></div><button class="ni" id="thm">🌓 تبديل المظهر</button><button class="ni" id="lo">🚪 تسجيل الخروج</button>`}
-function navTo(n){S.nav=n;if(n==='dash'||n==='rec'||n==='pay'){S.tab={dash:'emp',rec:'rec',pay:'pay'}[n];setView('dash')}else setView(n)}
+function navTo(n){if(!leaveOk())return;S.nav=n;if(n==='dash'||n==='rec'||n==='pay'){S.tab={dash:'emp',rec:'rec',pay:'pay'}[n];setView('dash')}else setView(n)}
 function theme(){const t=document.documentElement.getAttribute('data-theme'),dark=t?t==='dark':(typeof matchMedia!=='undefined'&&matchMedia('(prefers-color-scheme: dark)').matches),n=dark?'light':'dark';
   document.documentElement.setAttribute('data-theme',n);LS.set('att_theme',n);if(S.view==='dash'&&S.raw.length)render()}
 function showLogin(){const setup=!S.users.length,c=S.co;S.me=null;$('#shell').classList.add('hide');$('#login').classList.remove('hide');
@@ -413,9 +395,9 @@ function setPage(){const tabs=[['co','بيانات الشركة','settings'],['c
   $('#set').innerHTML=`<div class="tabs">${tabs.map(t=>`<button data-st="${t[0]}" class="${S.st===t[0]?'act':''}">${t[1]}</button>`).join('')}</div><div class="card" id="setb"></div>`;
   ({co:setCo,cal:setCal,lock:setLocks,users:setUsers,sys:setSys,log:setLog}[S.st]||(()=>{}))()}
 const CF=[['name','اسم الشركة'],['activity','النشاط'],['addr','العنوان'],['phone','الهاتف'],['email','البريد الإلكتروني'],['web','الموقع الإلكتروني'],['tax','الرقم الضريبي'],['cr','السجل التجاري']];
-function setCo(){const c=S.co;$('#setb').innerHTML=`<h3>بيانات الشركة</h3><div style="display:flex;gap:18px;flex-wrap:wrap"><div style="width:190px;text-align:center"><div style="height:120px;border:1px dashed var(--bd);border-radius:14px;display:flex;align-items:center;justify-content:center;margin-bottom:8px;padding:6px">${c.logo?`<img src="${c.logo}" style="max-width:100%;max-height:100%;object-fit:contain">`:'<span class="note">لا يوجد لوجو</span>'}</div><input type="file" id="lgf" accept="image/*" class="hide"><button id="lgs">رفع لوجو</button> ${c.logo?'<button id="lgd">حذف</button>':''}</div><div style="flex:1;min-width:260px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">${CF.map(([k,l])=>`<div class="fld">${l}<input data-co="${k}" value="${esc(c[k])}" style="width:100%"></div>`).join('')}</div></div><div class="note" style="margin-top:12px">تُحفظ التغييرات تلقائيًا، وتظهر في الشاشة وشاشة الدخول وتقارير PDF.</div>`}
+function setCo(){const c={...S.co,...S.cod};$('#setb').innerHTML=`<h3>بيانات الشركة</h3><div style="display:flex;gap:18px;flex-wrap:wrap"><div style="width:190px;text-align:center"><div style="height:120px;border:1px dashed var(--bd);border-radius:14px;display:flex;align-items:center;justify-content:center;margin-bottom:8px;padding:6px">${c.logo?`<img src="${c.logo}" style="max-width:100%;max-height:100%;object-fit:contain">`:'<span class="note">لا يوجد لوجو</span>'}</div><input type="file" id="lgf" accept="image/*" class="hide"><button id="lgs">رفع لوجو</button> ${c.logo?'<button id="lgd">حذف</button>':''}</div><div style="flex:1;min-width:260px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">${CF.map(([k,l])=>`<div class="fld">${l}<input data-co="${k}" value="${esc(c[k])}" style="width:100%"></div>`).join('')}</div></div><div class="bar" style="margin:14px 0 0;align-items:center"><button class="pri" id="cosave" ${S.dirty.co?'':'disabled'}>💾 حفظ بيانات الشركة</button><button id="codisc">تراجع</button><span id="codirty" class="note" style="color:var(--warn)">${S.dirty.co?'● تعديلات غير محفوظة':''}</span></div><div class="note" style="margin-top:8px">لن تظهر التغييرات في الشاشة والتقارير إلا بعد الضغط على «حفظ».</div>`}
 function setLogo(f){const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const m=Math.min(1,360/Math.max(im.width,im.height)),cv=document.createElement('canvas');cv.width=Math.round(im.width*m);cv.height=Math.round(im.height*m);cv.getContext('2d').drawImage(im,0,0,cv.width,cv.height);
-  S.co.logo=cv.toDataURL('image/png');LS.set('att_co',S.co);applyBrand();setCo();logA('تغيير لوجو الشركة')};im.onerror=()=>toast('تعذر قراءة الصورة');im.src=r.result};r.readAsDataURL(f)}
+  S.cod.logo=cv.toDataURL('image/png');S.dirty.co=true;setCo()};im.onerror=()=>toast('تعذر قراءة الصورة');im.src=r.result};r.readAsDataURL(f)}
 function setUsers(){S.keys.usr=S.users.map((_,i)=>String(i));$('#setb').innerHTML=`<div id="ubulk" class="bar card hide" style="padding:10px 14px;margin-bottom:10px;align-items:center"></div><div class="bar" style="margin:0 0 10px"><h3 style="margin:0">المستخدمون (${S.users.length})</h3><div class="sp"></div><button class="pri" id="uadd">+ مستخدم جديد</button></div><div class="tw"><table><thead><tr>${cbH('usr')}<th>الاسم</th><th>اسم المستخدم</th><th>الدور</th><th>الحالة</th><th></th></tr></thead><tbody>${S.users.map((x,i)=>`<tr>${cbD('usr',String(i))}<td>${esc(x.name)}</td><td>${esc(x.u)}</td><td>${esc(ROLES[x.role]?ROLES[x.role][0]:'مخصص')}</td><td><span class="bdg ${x.on?'b-ok':'b-abs'}">${x.on?'نشط':'موقوف'}</span></td><td><button data-ue="${i}">تعديل</button> ${x!==S.me?`<button data-ud="${i}">حذف</button>`:''}</td></tr>`).join('')}</tbody></table></div><div class="note">كلمات السر مشفّرة داخل الجهاز. الحماية هنا تنظّم الاستخدام داخل البرنامج، ولا تمنع من يملك وصولًا كاملًا لملفات الجهاز.</div>`;refreshBulk('usr')}
 function userEd(i){const x=i==null?{u:'',name:'',role:'view',perms:ROLES.view[1].slice(),on:true}:S.users[i],ck='style="min-width:0;width:auto"';
   $('#modc').innerHTML=`<h3 style="font-size:18px;margin:0 0 10px">${i==null?'مستخدم جديد':'تعديل المستخدم'}</h3><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px"><div class="fld">الاسم<input id="ux_n" value="${esc(x.name)}"></div><div class="fld">اسم المستخدم<input id="ux_u" value="${esc(x.u)}" dir="ltr"></div><div class="fld">كلمة السر ${i==null?'':'(اتركها فارغة لعدم التغيير)'}<input id="ux_p" type="password"></div><div class="fld">الدور<select id="ux_r">${Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${x.role===k?'selected':''}>${v[0]}</option>`).join('')}<option value="custom" ${x.role==='custom'?'selected':''}>مخصص</option></select></div></div><div class="bar" style="margin:12px 0 0;align-items:center"><b>الصلاحيات</b><div class="sp"></div><button id="ux_all">فتح الكل</button><button id="ux_none">قفل الكل</button></div><div id="ux_pm">${permGrid(x)}</div><label style="display:block;margin-top:10px"><input type="checkbox" id="ux_on" ${x.on?'checked':''} ${ck}> الحساب نشط</label><div class="btns" style="margin-top:14px"><button class="pri" id="ux_s">حفظ</button><button id="ux_c">إلغاء</button></div>`;
@@ -446,12 +428,12 @@ function wipe(all){if(!confirm(all?'سيتم مسح سجلات الحضور وق
 function setLog(){$('#setb').innerHTML=`<h3>سجل النشاط (آخر ${Math.min(100,S.log.length)})</h3><div class="tw"><table><thead><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th></tr></thead><tbody>${S.log.slice(0,100).map(l=>`<tr><td>${l.t}</td><td>${esc(l.u)}</td><td>${esc(l.m)}</td></tr>`).join('')||'<tr><td colspan="3" class="note">لا توجد عمليات</td></tr>'}</tbody></table></div>`}
 function boot(){const th=LS.get('att_theme','');if(th)document.documentElement.setAttribute('data-theme',th);applyBrand();showLogin()}
 $('#side').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
-  if(b.dataset.n)navTo(b.dataset.n);else if(b.id==='thm')theme();else if(b.id==='lo'){logA('تسجيل خروج');showLogin()}});
+  if(b.dataset.n)navTo(b.dataset.n);else if(b.id==='thm')theme();else if(b.id==='lo'){if(!leaveOk())return;logA('تسجيل خروج');showLogin()}});
 $('#set').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
-  if(d.st){S.st=d.st;setPage()}else if(b.id==='lgs')$('#lgf').click();else if(b.id==='lgd'){S.co.logo='';LS.set('att_co',S.co);applyBrand();setCo()}
+  if(d.st){if(!leaveOk())return;S.st=d.st;setPage()}else if(b.id==='lgs')$('#lgf').click();else if(b.id==='lgd'){S.cod.logo='';S.dirty.co=true;setCo()}
   else if(b.id==='uadd')userEd(null);else if(d.ue!=null)userEd(+d.ue);else if(d.ud!=null)delUser(+d.ud);
   else if(b.id==='bk')backup();else if(b.id==='rs')$('#rsf').click();else if(b.id==='cl1')wipe(false);else if(b.id==='cl2')wipe(true)});
-$('#set').addEventListener('input',e=>{const k=e.target.dataset.co;if(k){S.co[k]=e.target.value;LS.set('att_co',S.co);applyBrand()}});
+$('#set').addEventListener('input',e=>{const k=e.target.dataset.co;if(k){S.cod[k]=e.target.value;setDirty('co',true)}});
 $('#set').addEventListener('change',e=>{const f=e.target.files&&e.target.files[0];if(!f)return;if(e.target.id==='lgf')setLogo(f);if(e.target.id==='rsf')restore(f);e.target.value=''});
 $('#pxl').onclick=payXlsx;
 $('#login').addEventListener('keydown',e=>{if(e.key==='Enter'&&$('#lgb'))$('#lgb').onclick()});
@@ -489,12 +471,12 @@ function rosView(){const sv=can('salaries'),sh=can('shifts'),I=(i,f,v,x='')=>`<i
   const vis=S.ros.map((_,i)=>i).filter(i=>!S.rsh||(S.rsh==='none'?!shiftOf(S.ros[i]):S.ros[i].sh===S.rsh));S.keys.ros=vis.map(String);
   const cols=[['id','الكود',110,''],['name','الاسم',220,''],['dept','القسم',160,''],['sh','الوردية',190,'sel'],...(sv?[['sal','الراتب الثابت (شهري)',150,'type="number" min="0"'],['rate','خصم ساعة التأخير',150,'type="number" min="0" placeholder="الافتراضي"'],['ab','خصم يوم الغياب',150,'type="number" min="0" placeholder="الافتراضي"'],['ins','التأمينات (شهري)',140,'type="number" min="0"']]:[]),['hd','تاريخ التعيين',150,'type="date"'],['td','تاريخ ترك العمل',150,'type="date"']];
   const val=(e,f)=>(f==='sal'||f==='ins')?(e[f]||''):(e[f]??'');
-  const cell=(i,e,c)=>c[3]==='sel'?`<select data-i="${i}" data-f="sh" ${sh?'':'disabled'}><option value="">الإعدادات الافتراضية</option>${S.shifts.map(x=>`<option value="${x.id}" ${e.sh===x.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select>`:I(i,c[0],val(e,c[0]),c[3]);
+  const cell=(i,e,c)=>c[3]==='sel'?`<select data-i="${i}" data-f="sh" ${sh?'':'disabled'}><option value="">بدون وردية (دوام افتراضي)</option>${S.shifts.map(x=>`<option value="${x.id}" ${e.sh===x.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select>`:I(i,c[0],val(e,c[0]),c[3]);
   const fo=`<option value="">كل الموظفين</option><option value="none" ${S.rsh==='none'?'selected':''}>بدون وردية (${S.ros.filter(e=>!shiftOf(e)).length})</option>${S.shifts.map(x=>`<option value="${x.id}" ${S.rsh===x.id?'selected':''}>${esc(x.name)} (${S.ros.filter(e=>e.sh===x.id).length})</option>`).join('')}`;
-  $('#ros').innerHTML=`<div id="rbulk" class="bar card hide" style="padding:10px 14px;margin-bottom:10px;align-items:center"></div><div class="card"><div class="bar" style="margin:0 0 10px;align-items:center"><h3 style="margin:0">الموظفون (${vis.length}${vis.length!==S.ros.length?' من '+S.ros.length:''})</h3><div class="fld" style="flex-direction:row;align-items:center;gap:6px">الوردية:<select id="rf_sh" style="min-width:170px">${fo}</select></div><div class="sp"></div><button id="radd">+ إضافة موظف</button><button id="rimp">استيراد من Excel</button>${can('export_xl')?'<button data-bk="ros" data-ba="xlall">⬇ تصدير Excel</button>':''}</div>
-  <div class="tw">${vis.length?`<table style="min-width:${500+cols.length*150}px"><thead><tr>${cbH('ros')}${cols.map(c=>`<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${vis.map(i=>{const e=S.ros[i];return`<tr>${cbD('ros',String(i))}${cols.map(c=>`<td style="min-width:${c[2]}px">${cell(i,e,c)}</td>`).join('')}<td><button data-del="${i}">حذف</button></td></tr>`}).join('')}</tbody></table>`:'<p class="note">لا يوجد موظفين في هذا العرض.</p>'}</div>
-  <div class="note">التعديلات تُحفظ تلقائيًا. الوردية تحدد بداية ونهاية الدوام والسماحية والاستراحة وأيام الإجازة. الخانات الفارغة تستخدم الإعدادات الافتراضية. تاريخ التعيين / ترك العمل: الأيام خارج الخدمة لا تُحسب غيابًا ويُحتسب الراتب بنسبة الأيام.</div></div>`;refreshBulk('ros')}
-async function impRoster(f){try{const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});
+  $('#ros').innerHTML=`<div id="rbulk" class="bar card hide" style="padding:10px 14px;margin-bottom:10px;align-items:center"></div><div class="card"><div class="bar" style="margin:0 0 10px;align-items:center"><h3 style="margin:0">الموظفون (${vis.length}${vis.length!==S.ros.length?' من '+S.ros.length:''})</h3><div class="fld" style="flex-direction:row;align-items:center;gap:6px">الوردية:<select id="rf_sh" style="min-width:170px">${fo}</select></div><div class="sp"></div><span id="rdirty" class="note" style="color:var(--warn)">${S.dirty.ros?'● تعديلات غير محفوظة':''}</span><button class="pri" id="rsave" ${S.dirty.ros?'':'disabled'}>💾 حفظ التعديلات</button><button id="rdisc">تراجع</button><button id="radd">+ إضافة موظف</button><button id="rimp">استيراد من Excel</button>${can('export_xl')?'<button data-bk="ros" data-ba="xlall">⬇ تصدير Excel</button>':''}</div>
+  <div class="tw">${vis.length?`<table style="min-width:${500+cols.length*150}px"><thead><tr>${cbH('ros')}${cols.map(c=>`<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${vis.map(i=>{const e={...S.ros[i],...(S.rd[i]||{})};return`<tr>${cbD('ros',String(i))}${cols.map(c=>`<td style="min-width:${c[2]}px">${cell(i,e,c)}</td>`).join('')}<td><button data-del="${i}">حذف</button></td></tr>`}).join('')}</tbody></table>`:'<p class="note">لا يوجد موظفين في هذا العرض.</p>'}</div>
+  <div class="note">عدّل ما تشاء ثم اضغط «حفظ التعديلات» لتثبيته. الوردية تحدد بداية ونهاية الدوام والسماحية والاستراحة وأيام الإجازة. الخانات الفارغة تستخدم الإعدادات الافتراضية. تاريخ التعيين / ترك العمل: الأيام خارج الخدمة لا تُحسب غيابًا ويُحتسب الراتب بنسبة الأيام.</div></div>`;refreshBulk('ros')}
+async function impRoster(f){if(needSave())return;try{const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});
   const rows=sheetRows(wb.Sheets[wb.SheetNames[0]]),keys=Object.keys(rows[0]||{}),map={};
   for(const k of['id','name','dept','sal']){const al=ALIAS[k].map(norm);map[k]=keys.find(c=>al.includes(norm(c)))}
   if(!map.name)throw 0;let up=0,nw=0;
@@ -508,15 +490,15 @@ async function pagesToPDF(pages,meta,name){const T=pages.length,stage=$('#stage'
     stage.innerHTML='';doc.save(name);logA('تصدير تقرير PDF');toast('تم إنشاء التقرير')}catch(e){toast('حدث خطأ أثناء إنشاء الـ PDF',4000)}
   $('#pdf').disabled=$('#pdf2').disabled=false}
 document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>setView(b.dataset.v));
-$('#ros').addEventListener('input',e=>{const t=e.target,i=t.dataset.i;if(i==null)return;const f=t.dataset.f;S.ros[i][f]=['sal','rate','ab','ins'].includes(f)?(t.value===''?(f==='rate'||f==='ab'?'':0):+t.value):t.value;saveRos()});
+$('#ros').addEventListener('input',e=>{const t=e.target,i=t.dataset.i;if(i==null)return;const f=t.dataset.f;(S.rd[i]=S.rd[i]||{})[f]=['sal','rate','ab','ins'].includes(f)?(t.value===''?(f==='rate'||f==='ab'?'':0):Math.max(0,+t.value||0)):t.value;setDirty('ros',true)});
 $('#ros').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
-  if(b.id==='radd'){S.ros.unshift({id:'',name:'',dept:'',sal:0,rate:''});SEL.ros.clear();saveRos();rosView()}
+  if(b.id==='radd'){if(needSave())return;empAdd()}else if(b.id==='rsave')saveRosDraft();else if(b.id==='rdisc'){S.rd={};setDirty('ros',false);rosView()}
   else if(b.id==='rimp')$('#rfile').click();
-  else if(b.dataset.del!=null&&confirm('حذف هذا الموظف من القائمة؟')){S.ros.splice(+b.dataset.del,1);SEL.ros.clear();saveRos();rosView()}});
+  else if(b.dataset.del!=null&&(S.dirty.ros?(toast('احفظ تعديلاتك أولًا أو تراجع عنها'),false):confirm('حذف هذا الموظف من القائمة؟'))){S.ros.splice(+b.dataset.del,1);SEL.ros.clear();saveRos();rosView()}});
 $('#rfile').onchange=e=>{if(e.target.files[0])impRoster(e.target.files[0]);e.target.value=''};
-const spc=()=>{S.pc={rate:+$('#pc_rate').value||0,cur:$('#pc_cur').value,abs:$('#pc_abs').value,div:+$('#pc_div').value||30,ot:+$('#pc_ot').value||0,ot2:+$('#pc_ot2').value||0};savePc();if(S.raw.length)render()};
-$('#pc_rate').value=S.pc.rate||'';$('#pc_cur').value=S.pc.cur;$('#pc_abs').value=S.pc.abs;$('#pc_div').value=S.pc.div;$('#pc_ot').value=S.pc.ot||'';$('#pc_ot2').value=S.pc.ot2||'';
-['pc_rate','pc_cur','pc_abs','pc_div','pc_ot','pc_ot2'].forEach(i=>$('#'+i).addEventListener('input',spc));
+S.dirty={};S.rd={};S.cod={};S.cald=null;S.lbd={};
+fillPc();
+['pc_rate','pc_cur','pc_abs','pc_div','pc_ot','pc_ot2'].forEach(i=>$('#'+i).addEventListener('input',()=>setDirty('pc',true)));
 
 /* ---------- selection + bulk actions ---------- */
 const SEL={emp:new Set(),rec:new Set(),pay:new Set(),ros:new Set(),usr:new Set(),lv:new Set(),adj:new Set()};S.keys={emp:[],rec:[],pay:[],ros:[],usr:[],lv:[],adj:[]};S.only=null;
@@ -546,6 +528,7 @@ function bulkAct(k,a){const sel=selSet(k);
   if(a==='unonly'){S.only=null;return rer(k)}
   if(a==='xlall')return rosXlsx(null);
   if(!sel.size)return toast('حدد عناصر أولًا');
+  if(k==='ros'&&needSave())return;
   if((a==='shift'||a==='edit')&&k!=='rec'){if(!can(a==='shift'?'shifts':'employees'))return toast('ليس لديك صلاحية');return a==='shift'?bulkShift(k):bulkEdit(k,'all')}
   if(k==='emp'){if(a==='only'){S.only=new Set(sel);SEL.emp.clear();toast(`عرض ${sel.size} موظف فقط`);return rer(k)}
     if(a==='pdf')return exportPDF(r=>sel.has(ek(r)));if(a==='xl')return attXlsx(filtered().filter(r=>sel.has(ek(r))))}
@@ -676,7 +659,7 @@ const nameOf=k=>{const e=S.ros.find(x=>ek(x)===k);return e?e.name:k};
 function lvView(){S.keys.lv=S.lv.map((_,i)=>String(i));const yr=new Date().getFullYear(),used=e=>S.lv.filter(l=>l.k===ek(e)&&l.ty==='annual'&&l.f.slice(0,4)===String(yr)).reduce((a,l)=>a+lvDays(l),0);
   $('#lv').innerHTML=`<div id="lbulk" class="bar card hide" style="padding:10px 14px;margin-bottom:10px;align-items:center"></div><div class="card" style="margin-bottom:12px"><h3>تسجيل إجازة أو إذن</h3><div class="bar" style="margin:0;align-items:end"><div class="fld">الموظف<select id="lv_k">${empOpts()}</select></div><div class="fld">النوع<select id="lv_t">${Object.entries(LT).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join('')}</select></div><div class="fld">من<input type="date" id="lv_f"></div><div class="fld">إلى<input type="date" id="lv_to"></div><div class="fld">ملاحظة<input id="lv_n"></div><button class="pri" id="lv_add">+ إضافة</button></div><div class="note">اليوم المعتمد لا يُحسب غيابًا. "بدون راتب" يُخصم يومه. "إذن / عذر" يعفي من الغياب والتأخير في اليوم. الإجازة الأسبوعية والعطلات لا تُحسب من الأيام.</div></div>
   <div class="card" style="margin-bottom:12px"><div class="tw"><table><thead><tr>${cbH('lv')}<th>الموظف</th><th>النوع</th><th>من</th><th>إلى</th><th>الأيام</th><th>ملاحظة</th></tr></thead><tbody>${S.lv.map((l,i)=>`<tr>${cbD('lv',String(i))}<td>${esc(nameOf(l.k))}</td><td>${LT[l.ty][0]}</td><td>${l.f}</td><td>${l.t}</td><td>${lvDays(l)}</td><td>${esc(l.note)}</td></tr>`).join('')||'<tr><td colspan="7" class="note">لا توجد إجازات مسجلة</td></tr>'}</tbody></table></div></div>
-  <div class="card"><h3>رصيد الإجازة السنوية (${yr})</h3><div class="tw"><table style="min-width:480px"><thead><tr><th>الموظف</th><th>الرصيد السنوي</th><th>المستخدم</th><th>المتبقي</th></tr></thead><tbody>${S.ros.map((e,i)=>{const b=e.lb==null?21:e.lb,u=used(e);return`<tr><td>${esc(e.name)}</td><td style="width:140px"><input type="number" min="0" data-lb="${i}" value="${b}" style="min-width:0;width:100%"></td><td>${u}</td><td><b style="color:${b-u<0?'var(--bad)':'var(--ok)'}">${b-u}</b></td></tr>`}).join('')||'<tr><td colspan="4" class="note">لا يوجد موظفين</td></tr>'}</tbody></table></div></div>`;refreshBulk('lv')}
+  <div class="card"><div class="bar" style="margin:0 0 8px;align-items:center"><h3 style="margin:0">رصيد الإجازة السنوية (${yr})</h3><div class="sp"></div><span id="lbdirty" class="note" style="color:var(--warn)">${S.dirty.lb?'● تعديلات غير محفوظة':''}</span><button class="pri" id="lbsave" ${S.dirty.lb?'':'disabled'}>💾 حفظ الأرصدة</button><button id="lbdisc">تراجع</button></div><div class="tw"><table style="min-width:480px"><thead><tr><th>الموظف</th><th>الرصيد السنوي</th><th>المستخدم</th><th>المتبقي</th></tr></thead><tbody>${S.ros.map((e,i)=>{const b=S.lbd[i]!=null?S.lbd[i]:(e.lb==null?21:e.lb),u=used(e);return`<tr><td>${esc(e.name)}</td><td style="width:140px"><input type="number" min="0" data-lb="${i}" value="${b}" style="min-width:0;width:100%"></td><td>${u}</td><td><b style="color:${b-u<0?'var(--bad)':'var(--ok)'}">${b-u}</b></td></tr>`}).join('')||'<tr><td colspan="4" class="note">لا يوجد موظفين</td></tr>'}</tbody></table></div></div>`;refreshBulk('lv')}
 function addLv(){const k=$('#lv_k').value,f=$('#lv_f').value,t=$('#lv_to').value||$('#lv_f').value;if(!k||!f)return toast('اختر الموظف وتاريخ البداية');if(t<f)return toast('تاريخ النهاية قبل البداية');
   S.lv.push({k,n:nameOf(k),f,t,ty:$('#lv_t').value,note:$('#lv_n').value.trim()});saveLv();logA('تسجيل إجازة: '+nameOf(k));lvView()}
 function adjView(){S.keys.adj=S.adj.map((_,i)=>String(i));
@@ -684,16 +667,16 @@ function adjView(){S.keys.adj=S.adj.map((_,i)=>String(i));
   <div class="card"><div class="tw"><table><thead><tr>${cbH('adj')}<th>الموظف</th><th>النوع</th><th>المبلغ</th><th>التاريخ</th><th>الأقساط</th><th>ملاحظة</th></tr></thead><tbody>${S.adj.map((a,i)=>`<tr>${cbD('adj',String(i))}<td>${esc(nameOf(a.k))}</td><td>${ADT[a.ty]}</td><td>${money(a.a)}</td><td>${a.d}</td><td>${a.ty==='advance'?a.m:'—'}</td><td>${esc(a.note)}</td></tr>`).join('')||'<tr><td colspan="7" class="note">لا توجد بنود</td></tr>'}</tbody></table></div></div>`;refreshBulk('adj')}
 function addAdj(){const k=$('#aj_k').value,a=+$('#aj_a').value,d=$('#aj_d').value;if(!k||!(a>0)||!d)return toast('اختر الموظف وأدخل مبلغًا وتاريخًا');
   S.adj.push({k,n:nameOf(k),d,ty:$('#aj_t').value,a,m:Math.max(1,+$('#aj_m').value||1),note:$('#aj_n').value.trim()});saveAdj();logA('إضافة بند '+ADT[$('#aj_t').value]+': '+nameOf(k));adjView()}
-function setCal(){$('#setb').innerHTML=`<h3>الإجازات الأسبوعية والعطلات الرسمية</h3><div class="note" style="margin:0 0 6px">أيام الإجازة الأسبوعية الافتراضية (للموظفين الذين ليس لهم وردية، ولكل وردية أيام إجازتها الخاصة):</div><div style="display:flex;gap:14px;flex-wrap:wrap">${DN.map((n,i)=>`<label><input type="checkbox" data-wd="${i}" ${S.cal.off.includes(i)?'checked':''} style="min-width:0;width:auto"> ${n}</label>`).join('')}</div><h3 style="margin-top:20px">العطلات الرسمية</h3><div class="bar" style="margin:0;align-items:end"><div class="fld">التاريخ<input type="date" id="hl_d"></div><div class="fld">الاسم<input id="hl_n" placeholder="مثال: عيد الفطر"></div><button class="pri" id="hl_add">+ إضافة</button></div><div class="tw" style="margin-top:10px"><table style="min-width:400px"><thead><tr><th>التاريخ</th><th>العطلة</th><th></th></tr></thead><tbody>${[...S.hol].sort((a,b)=>a.d.localeCompare(b.d)).map(x=>`<tr><td>${x.d}</td><td>${esc(x.n)}</td><td><button data-hdel="${x.d}">حذف</button></td></tr>`).join('')||'<tr><td colspan="3" class="note">لا توجد عطلات مضافة</td></tr>'}</tbody></table></div>`}
+function setCal(){$('#setb').innerHTML=`<h3>الإجازات الأسبوعية والعطلات الرسمية</h3><div class="note" style="margin:0 0 6px">أيام الإجازة الأسبوعية الافتراضية (للموظفين الذين ليس لهم وردية، ولكل وردية أيام إجازتها الخاصة):</div><div style="display:flex;gap:14px;flex-wrap:wrap">${DN.map((n,i)=>`<label><input type="checkbox" data-wd="${i}" ${(S.cald||S.cal.off).includes(i)?'checked':''} style="min-width:0;width:auto"> ${n}</label>`).join('')}</div><div class="bar" style="margin:10px 0 0;align-items:center"><button class="pri" id="calsave" ${S.dirty.cal?'':'disabled'}>💾 حفظ الإجازة الأسبوعية</button><button id="caldisc">تراجع</button><span id="caldirty" class="note" style="color:var(--warn)">${S.dirty.cal?'● تعديلات غير محفوظة':''}</span></div><h3 style="margin-top:20px">العطلات الرسمية</h3><div class="bar" style="margin:0;align-items:end"><div class="fld">التاريخ<input type="date" id="hl_d"></div><div class="fld">الاسم<input id="hl_n" placeholder="مثال: عيد الفطر"></div><button class="pri" id="hl_add">+ إضافة</button></div><div class="tw" style="margin-top:10px"><table style="min-width:400px"><thead><tr><th>التاريخ</th><th>العطلة</th><th></th></tr></thead><tbody>${[...S.hol].sort((a,b)=>a.d.localeCompare(b.d)).map(x=>`<tr><td>${x.d}</td><td>${esc(x.n)}</td><td><button data-hdel="${x.d}">حذف</button></td></tr>`).join('')||'<tr><td colspan="3" class="note">لا توجد عطلات مضافة</td></tr>'}</tbody></table></div>`}
 function setLocks(){const ms=[...new Set(S.raw.map(r=>r.date.slice(0,7)))].sort().reverse();$('#setb').innerHTML=`<h3>قفل الأشهر</h3><div class="note" style="margin:0 0 8px">الشهر المقفول لا يمكن تعديل أو حذف سجلاته أو استبدالها برفع ملف جديد. استخدمه بعد اعتماد الرواتب.</div><div class="tw"><table style="min-width:360px"><thead><tr><th>الشهر</th><th>الحالة</th><th></th></tr></thead><tbody>${ms.map(m=>`<tr><td>${m}</td><td><span class="bdg ${S.locks.includes(m)?'b-abs':'b-ok'}">${S.locks.includes(m)?'🔒 مقفول':'مفتوح'}</span></td><td><button data-lk="${m}">${S.locks.includes(m)?'فتح':'قفل'}</button></td></tr>`).join('')||'<tr><td colspan="3" class="note">لا توجد بيانات</td></tr>'}</tbody></table></div>`}
 $('#lv').addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b.id==='lv_add')addLv()});
-$('#lv').addEventListener('input',e=>{const i=e.target.dataset.lb;if(i!=null){S.ros[+i].lb=+e.target.value||0;saveRos()}});
+$('#lv').addEventListener('input',e=>{const i=e.target.dataset.lb;if(i!=null){S.lbd[i]=Math.max(0,+e.target.value||0);setDirty('lb',true)}});
 $('#adjp').addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b.id==='aj_add')addAdj()});
 $('#set').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
   if(b.id==='hl_add'){const d=$('#hl_d').value;if(!d)return toast('اختر التاريخ');S.hol=S.hol.filter(x=>x.d!==d).concat({d,n:$('#hl_n').value.trim()});saveHol();logA('إضافة عطلة '+d);setCal()}
   else if(b.dataset.hdel){S.hol=S.hol.filter(x=>x.d!==b.dataset.hdel);saveHol();setCal()}
   else if(b.dataset.lk){const m=b.dataset.lk;S.locks=S.locks.includes(m)?S.locks.filter(x=>x!==m):[...S.locks,m];saveLocks();logA((S.locks.includes(m)?'قفل شهر ':'فتح شهر ')+m);setLocks()}});
-$('#set').addEventListener('change',e=>{const w=e.target.dataset.wd;if(w==null)return;const n=+w;S.cal.off=e.target.checked?[...new Set([...S.cal.off,n])]:S.cal.off.filter(x=>x!==n);saveCal();logA('تعديل الإجازة الأسبوعية')});
+$('#set').addEventListener('change',e=>{const w=e.target.dataset.wd;if(w==null)return;const n=+w,cur=S.cald||[...S.cal.off];S.cald=e.target.checked?[...new Set([...cur,n])]:cur.filter(x=>x!==n);setDirty('cal',true)});
 $('#slipall').onclick=()=>slips(null);
 
 /* ---------- v1.4: shifts (الورديات) ---------- */
@@ -715,7 +698,7 @@ function migrateShifts(){if(LS.get('att_sv',0)>=1)return;const m=new Map();
   if(m.size){saveSh();saveRos()}LS.set('att_sv',1)}
 const PRESETS=[['صباحية','08:00','16:00'],['إدارية','09:00','17:00'],['مسائية','16:00','00:00'],['ليلية','00:00','08:00']];
 function shfView(){const un=S.ros.filter(e=>!shiftOf(e)).length,cnt=id=>S.ros.filter(e=>e.sh===id).length;
-  $('#shp').innerHTML=`<div class="card" style="margin-bottom:12px"><div class="bar" style="margin:0;align-items:center"><h3 style="margin:0">الورديات (${S.shifts.length})</h3><div class="sp"></div><button class="pri" id="sh_add">+ وردية جديدة</button></div><div class="note">أنشئ الورديات مرة واحدة ثم عيّن الموظفين عليها. التأخير والسماحية وساعات العمل والإضافي وأيام الإجازة الأسبوعية بتتحسب على وردية كل موظف، واليوم الذي هو إجازة في الوردية لا يُخصم. الموظف بدون وردية يستخدم الإعدادات الافتراضية (${un} موظف حاليًا).</div></div>
+  $('#shp').innerHTML=`<div class="card" style="margin-bottom:12px"><div class="bar" style="margin:0;align-items:center"><h3 style="margin:0">الورديات (${S.shifts.length})</h3><div class="sp"></div><button class="pri" id="sh_add">+ وردية جديدة</button></div><div class="note">أنشئ الورديات مرة واحدة ثم عيّن الموظفين عليها. التأخير والسماحية وساعات العمل والإضافي وأيام الإجازة الأسبوعية بتتحسب على وردية كل موظف، واليوم الذي هو إجازة في الوردية لا يُخصم. الموظف بدون وردية يُحسب على دوام افتراضي ثابت (${fmtT(S.set.start)} لمدة ${S.set.hours} ساعات وسماحية ${S.set.grace} دقيقة) — ${un} موظف حاليًا، والأفضل تعيين وردية لكل موظف.</div></div>
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px">${S.shifts.map(sh=>`<div class="card"><div style="display:flex;justify-content:space-between;align-items:start"><div><div style="font-size:17px;font-weight:800">${esc(sh.name)}</div><div class="note" dir="ltr" style="text-align:right;margin:2px 0">${sh.s} → ${sh.e}</div></div><span class="bdg b-ok">${cnt(sh.id)} موظف</span></div>
   <div class="note" style="margin:6px 0"><b>المدة:</b> ${shDur(sh)}<br><b>السماحية:</b> ${+sh.g||0} دقيقة • <b>الاستراحة:</b> ${+sh.b||0} دقيقة<br><b>أيام الإجازة:</b> ${(sh.off||[]).length?(sh.off||[]).map(i=>DN[i]).join('، '):'لا يوجد'}</div>
   <div class="btns" style="margin-top:8px"><button data-sa="assign" data-id="${sh.id}">👥 تعيين موظفين</button><button data-sa="emps" data-id="${sh.id}">عرض الموظفين</button><button data-sa="edit" data-id="${sh.id}">✏️ تعديل</button><button data-sa="dup" data-id="${sh.id}">نسخ</button><button data-sa="del" data-id="${sh.id}">🗑</button></div></div>`).join('')||'<div class="card note">لا توجد ورديات بعد. اضغط "وردية جديدة" وابدأ بأحد القوالب الجاهزة.</div>'}</div>`}
@@ -757,7 +740,78 @@ $('#shp').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)
   else if(a==='emps'){S.rsh=id;navTo('ros')}
   else if(a==='dup'){const s=S.shifts.find(x=>x.id===id);let n=s.name+' (نسخة)';while(S.shifts.some(x=>x.name===n))n+=' ';S.shifts.push({...s,id:'sh'+Date.now().toString(36)+S.shifts.length,name:n,off:[...(s.off||[])]});saveSh();shfView();fillShf()}});
 $('#ros').addEventListener('change',e=>{if(e.target.id==='rf_sh'){S.rsh=e.target.value;rosView()}});
-{const sv=LS.get('att_set',null);if(sv){S.set=sv;$('#s_start').value=fmtT(sv.start);$('#s_h').value=sv.hours;$('#s_g').value=sv.grace}}
+
+/* ---------- v1.5: executive dashboard ---------- */
+function dashView(recs,emps,K){S.charts.forEach(c=>c.destroy());S.charts=[];
+  const E=recs.filter(r=>r.st==='ok'||r.st==='late'||r.st==='absent'),pres=E.filter(r=>r.st!=='absent'),ds=[...new Set(recs.map(r=>r.date))].sort(),last=ds[ds.length-1]||'';
+  const ontime=pres.length?pres.filter(r=>r.st==='ok').length/pres.length*100:0,lateMin=E.reduce((a,r)=>a+(r.st==='late'?r.lm:0),0),woN=recs.filter(r=>r.wo).length;
+  const kp=[['الموظفون',K.emps,'',''],['نسبة الحضور',K.rate.toFixed(1),'%','ok'],['الالتزام بالمواعيد',ontime.toFixed(1),'%','ok'],['مرات التأخير',K.late,'','late'],['ساعات التأخير',(lateMin/60).toFixed(1),'س','late'],['أيام الغياب',K.abs,'','abs'],['ساعات إضافية',K.ot.toFixed(1),'س',''],['عمل في الإجازات',woN,'يوم',''],['إجازات معتمدة',K.lv,'يوم',''],['متوسط ساعات العمل',K.avg.toFixed(1),'س','']];
+  const T=recs.filter(r=>r.date===last),cn=s=>T.filter(r=>r.st===s).length,lm=e=>e.recs.reduce((a,r)=>a+(r.st==='late'?r.lm:0),0);
+  const nm=a=>a.length?a.slice(0,6).map(r=>esc(r.name)).join('، ')+(a.length>6?` (+${a.length-6})`:''):'—';
+  const grp=f=>{const m=new Map();E.forEach(r=>{const k=f(r);let o=m.get(k);if(!o)m.set(k,o={n:0,p:0,l:0});o.n++;if(r.st!=='absent')o.p++;if(r.st==='late')o.l++});return[...m.entries()].map(([k,o])=>({k,rate:o.n?+(o.p/o.n*100).toFixed(1):0}))};
+  const top=(k,f,fmt)=>{const a=[...emps].filter(e=>f(e)>0).sort((x,y)=>f(y)-f(x)).slice(0,5);return a.length?`<ul class="ml">${a.map(e=>`<li><span>${esc(e.name)}</span><b>${fmt(e)}</b></li>`).join('')}</ul>`:'<div class="note">لا يوجد</div>'};
+  const best=[...emps].filter(e=>e.n>0).sort((a,b)=>b.rate-a.rate||a.late-b.late).slice(0,5);
+  const al=[],nosh=S.ros.filter(e=>!shiftOf(e)).length,noOut=recs.filter(r=>r.noOut).length,fl=emps.filter(e=>e.late>=3),fa=emps.filter(e=>e.absent>=3);
+  if(nosh)al.push(['🕘',`${nosh} موظف بدون وردية (يُحسبون على الدوام الافتراضي)`,'warn']);
+  if(can('salaries')){const ns=S.ros.filter(e=>!(+e.sal>0)).length;if(ns)al.push(['💰',`${ns} موظف بدون راتب ثابت`,'warn'])}
+  if(noOut)al.push(['⏱',`${noOut} سجل بدون بصمة انصراف`,'warn']);
+  if(fl.length)al.push(['⚠️',`${fl.length} موظف تأخروا 3 مرات أو أكثر: ${nm(fl)}`,'bad']);
+  if(fa.length)al.push(['⛔',`${fa.length} موظف غابوا 3 أيام أو أكثر: ${nm(fa)}`,'bad']);
+  if(last&&!S.locks.includes(last.slice(0,7)))al.push(['🔓',`شهر ${last.slice(0,7)} غير مقفول بعد`,'info']);
+  if(!al.length)al.push(['✅','لا توجد تنبيهات','ok']);
+  let pay='';if(can('payroll')){const pr=payRows(),t=totals(pr),cu=esc(S.pc.cur);pay=`<div class="card"><h3>ملخص الرواتب (${cu})</h3><ul class="ml"><li><span>إجمالي الرواتب</span><b>${money(t.sal)}</b></li><li><span>الإضافات والمكافآت</span><b style="color:var(--ok)">${money(t.otp+t.bonus)}</b></li><li><span>خصم التأخير والغياب</span><b style="color:var(--bad)">${money(t.ld+t.ad+t.ud)}</b></li><li><span>التأمينات والسلف والجزاءات</span><b style="color:var(--bad)">${money(t.ins+t.adv+t.pen)}</b></li><li><span>صافي الرواتب</span><b>${money(t.net)}</b></li></ul></div>`}
+  const lvs=S.lv.filter(l=>last&&l.t>=last).sort((a,b)=>a.f.localeCompare(b.f)).slice(0,6);
+  $('#dashx').innerHTML=`<div class="kpis">${kp.map(([l,v,u,c])=>`<div class="card k ${c}"><div class="l">${l}</div><div class="v">${v} <small>${u}</small></div></div>`).join('')}</div>
+  <div class="dgrid"><div class="card"><h3>لقطة آخر يوم في البيانات ${last?'('+last+')':''}</h3><div class="ms"><div><b style="color:var(--ok)">${cn('ok')}</b><span>في الميعاد</span></div><div><b style="color:var(--warn)">${cn('late')}</b><span>متأخر</span></div><div><b style="color:var(--bad)">${cn('absent')}</b><span>غائب</span></div><div><b>${cn('leave')+cn('off')}</b><span>إجازة / عطلة</span></div></div><div class="note"><b>الغائبون:</b> ${nm(T.filter(r=>r.st==='absent'))}</div><div class="note"><b>المتأخرون:</b> ${nm(T.filter(r=>r.st==='late'))}</div></div>
+  <div class="card"><h3>تنبيهات</h3>${al.map(a=>`<div class="al ${a[2]}"><span>${a[0]}</span><span>${a[1]}</span></div>`).join('')}</div>${pay}
+  <div class="card"><h3>إجازات قادمة وجارية</h3>${lvs.length?`<ul class="ml">${lvs.map(l=>`<li><span>${esc(nameOf(l.k))} • ${LT[l.ty][0]}</span><b dir="ltr">${l.f.slice(5)} → ${l.t.slice(5)}</b></li>`).join('')}</ul>`:'<div class="note">لا توجد إجازات مسجلة</div>'}</div></div>
+  <div class="dgrid"><div class="card"><h3>الحضور اليومي</h3><div class="chb"><canvas id="d1"></canvas></div></div><div class="card"><h3>توزيع الحالات</h3><div class="chb"><canvas id="d2"></canvas></div></div>
+  <div class="card"><h3>نسبة الحضور حسب القسم %</h3><div class="chb"><canvas id="d3"></canvas></div></div><div class="card"><h3>نسبة الحضور حسب الوردية %</h3><div class="chb"><canvas id="d4"></canvas></div></div>
+  <div class="card"><h3>التأخير حسب يوم الأسبوع</h3><div class="chb"><canvas id="d5"></canvas></div></div><div class="card"><h3>متوسط ساعات العمل والإضافي يوميًا</h3><div class="chb"><canvas id="d6"></canvas></div></div></div>
+  <div class="dgrid"><div class="card"><h3>الأكثر تأخيرًا</h3>${top('l',e=>e.late,e=>`${e.late} مرة • ${lm(e)} د`)}</div><div class="card"><h3>الأكثر غيابًا</h3>${top('a',e=>e.absent,e=>`${e.absent} يوم`)}</div><div class="card"><h3>الأكثر ساعات إضافية</h3>${top('o',e=>e.ot,e=>`${e.ot.toFixed(1)} س`)}</div>
+  <div class="card"><h3>الأكثر التزامًا</h3>${best.length?`<ul class="ml">${best.map(e=>`<li><span>${esc(e.name)}</span><b>${e.rate.toFixed(0)}%</b></li>`).join('')}</ul>`:'<div class="note">لا يوجد</div>'}</div></div>
+  <h3 style="margin:4px 0 8px">تفاصيل الموظفين</h3>`;
+  const cs=getComputedStyle(document.documentElement),tx=cs.getPropertyValue('--mut').trim(),gd=cs.getPropertyValue('--bd').trim();Chart.defaults.font.family="Cairo,sans-serif";Chart.defaults.color=tx;
+  const mkc=(id,cfg)=>S.charts.push(new Chart($('#'+id),cfg)),leg={legend:{position:'bottom',labels:{usePointStyle:true,boxWidth:8}}},bar=(labels,data,color)=>({type:'bar',data:{labels,datasets:[{data,backgroundColor:color}]},options:{maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{x:{grid:{display:false}},y:{grid:{color:gd},beginAtZero:true,ticks:{precision:0}}}}});
+  const d={};E.forEach(r=>{(d[r.date]=d[r.date]||{ok:0,late:0,absent:0})[r.st]++});const days=Object.keys(d).sort().slice(-31);
+  mkc('d1',{type:'bar',data:{labels:days.map(x=>x.slice(5)),datasets:[{label:'حاضر',data:days.map(x=>d[x].ok),backgroundColor:'#10b981'},{label:'متأخر',data:days.map(x=>d[x].late),backgroundColor:'#f59e0b'},{label:'غائب',data:days.map(x=>d[x].absent),backgroundColor:'#ef4444'}]},options:{maintainAspectRatio:false,scales:{x:{stacked:true,grid:{display:false}},y:{stacked:true,grid:{color:gd},ticks:{precision:0}}},plugins:leg}});
+  mkc('d2',{type:'doughnut',data:{labels:['حاضر','متأخر','غائب'],datasets:[{data:[K.ok,K.late,K.abs],backgroundColor:['#10b981','#f59e0b','#ef4444'],borderWidth:0}]},options:{maintainAspectRatio:false,cutout:'68%',plugins:leg}});
+  const dp=grp(r=>r.dept||'غير محدد'),sh=grp(r=>r.shn||'بدون وردية');
+  mkc('d3',bar(dp.map(x=>x.k),dp.map(x=>x.rate),'#5b5bf0'));mkc('d4',bar(sh.map(x=>x.k),sh.map(x=>x.rate),'#0ea5e9'));
+  const wl=Array(7).fill(0);E.forEach(r=>{if(r.st==='late')wl[wd(r.date)]++});mkc('d5',bar(DN,wl,'#f59e0b'));
+  const hd=ds.map(x=>{const a=recs.filter(r=>r.date===x&&r.h>0);return{x,avg:a.length?a.reduce((s,r)=>s+r.h,0)/a.length:0,ot:recs.filter(r=>r.date===x).reduce((s,r)=>s+r.ot,0)}}).slice(-31);
+  mkc('d6',{type:'line',data:{labels:hd.map(o=>o.x.slice(5)),datasets:[{label:'متوسط الساعات',data:hd.map(o=>+o.avg.toFixed(2)),borderColor:'#5b5bf0',tension:.3},{label:'ساعات إضافية (إجمالي)',data:hd.map(o=>+o.ot.toFixed(2)),borderColor:'#10b981',tension:.3}]},options:{maintainAspectRatio:false,plugins:leg,scales:{y:{beginAtZero:true,grid:{color:gd}},x:{grid:{display:false}}}}})}
+
+/* ---------- v1.5: explicit save for edits ---------- */
+const DB={ros:['rsave','rdirty'],co:['cosave','codirty'],pc:['pc_save','pcdirty'],cal:['calsave','caldirty'],lb:['lbsave','lbdirty']};
+function setDirty(k,v){S.dirty[k]=v;const b=$('#'+DB[k][0]),i=$('#'+DB[k][1]);if(b)b.disabled=!v;if(i)i.textContent=v?'● تعديلات غير محفوظة':''}
+const isDirty=()=>Object.values(S.dirty).some(Boolean);
+function dropDrafts(){S.rd={};S.cod={};S.cald=null;S.lbd={};S.dirty={};fillPc();const b=$('#pc_save');if(b)b.disabled=true}
+function leaveOk(){if(!isDirty())return true;if(!confirm('لديك تعديلات غير محفوظة. هل تريد تجاهلها والمتابعة؟'))return false;dropDrafts();return true}
+const needSave=()=>{if(S.dirty.ros){toast('احفظ تعديلاتك أولًا أو تراجع عنها');return true}return false};
+function saveRosDraft(){const idx=Object.keys(S.rd);if(!idx.length){setDirty('ros',false);return}
+  for(const i of idx){const m={...S.ros[i],...S.rd[i]};if(!String(m.name||'').trim())return toast('اسم الموظف مطلوب (الصف '+(+i+1)+')');if(m.hd&&m.td&&m.td<m.hd)return toast('تاريخ ترك العمل قبل تاريخ التعيين: '+m.name)}
+  idx.forEach(i=>Object.assign(S.ros[i],S.rd[i]));saveRos();logA(`حفظ تعديلات ${idx.length} موظف`);S.rd={};setDirty('ros',false);toast(`تم حفظ تعديلات ${idx.length} موظف`);rosView()}
+function empAdd(){const sv=can('salaries');
+  $('#modc').innerHTML=`<h3 style="font-size:18px;margin:0 0 8px">إضافة موظف</h3><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px"><div class="fld">الكود<input id="ea_id"></div><div class="fld">الاسم *<input id="ea_n"></div><div class="fld">القسم<input id="ea_d"></div><div class="fld">الوردية<select id="ea_sh"><option value="">بدون وردية (دوام افتراضي)</option>${S.shifts.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>${sv?'<div class="fld">الراتب الثابت (شهري)<input type="number" min="0" id="ea_sal"></div><div class="fld">التأمينات (شهري)<input type="number" min="0" id="ea_ins"></div>':''}<div class="fld">تاريخ التعيين<input type="date" id="ea_hd"></div></div><div class="note" id="ea_msg" style="margin-top:8px"></div><div class="btns" style="margin-top:12px"><button class="pri" id="ea_save">💾 حفظ</button><button id="ea_c">إلغاء</button></div>`;
+  $('#mod').classList.add('on');$('#ea_c').onclick=()=>$('#mod').classList.remove('on');
+  $('#ea_save').onclick=()=>{const n=$('#ea_n').value.trim(),id=$('#ea_id').value.trim(),er=m=>{$('#ea_msg').textContent=m;$('#ea_msg').style.color='var(--bad)'};if(!n)return er('اسم الموظف مطلوب');if(findEmp(id,n))return er('هذا الموظف موجود بالفعل');
+    S.ros.unshift({id,name:n,dept:$('#ea_d').value.trim()||'غير محدد',sh:$('#ea_sh').value,sal:sv?Math.max(0,+$('#ea_sal').value||0):0,ins:sv?Math.max(0,+$('#ea_ins').value||0):0,rate:'',ab:'',hd:$('#ea_hd').value});
+    SEL.ros.clear();saveRos();logA('إضافة موظف: '+n);$('#mod').classList.remove('on');toast('تمت إضافة الموظف');rosView()}}
+function saveCo(){Object.assign(S.co,S.cod);LS.set('att_co',S.co);applyBrand();logA('حفظ بيانات الشركة');S.cod={};setDirty('co',false);toast('تم حفظ بيانات الشركة');setCo()}
+function fillPc(){$('#pc_rate').value=S.pc.rate||'';$('#pc_cur').value=S.pc.cur;$('#pc_abs').value=S.pc.abs;$('#pc_div').value=S.pc.div;$('#pc_ot').value=S.pc.ot||'';$('#pc_ot2').value=S.pc.ot2||''}
+function savePcNow(){const div=+$('#pc_div').value||30;if(div<1||div>31)return toast('عدد أيام الشهر بين 1 و31');
+  S.pc={rate:Math.max(0,+$('#pc_rate').value||0),cur:$('#pc_cur').value||'ج.م',abs:$('#pc_abs').value,div,ot:Math.max(0,+$('#pc_ot').value||0),ot2:Math.max(0,+$('#pc_ot2').value||0)};
+  savePc();logA('حفظ إعدادات الرواتب');setDirty('pc',false);toast('تم حفظ إعدادات الرواتب');if(S.raw.length)render()}
+$('#pc_save').onclick=savePcNow;$('#pc_disc').onclick=()=>{fillPc();setDirty('pc',false)};
+$('#lv').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.id==='lbsave'){Object.keys(S.lbd).forEach(i=>{S.ros[+i].lb=S.lbd[i]});saveRos();logA('حفظ أرصدة الإجازات');S.lbd={};setDirty('lb',false);toast('تم حفظ الأرصدة');lvView()}
+  else if(b.id==='lbdisc'){S.lbd={};setDirty('lb',false);lvView()}});
+$('#set').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.id==='cosave')saveCo();else if(b.id==='codisc'){S.cod={};setDirty('co',false);setCo()}
+  else if(b.id==='calsave'){S.cal.off=[...(S.cald||S.cal.off)];saveCal();logA('حفظ الإجازة الأسبوعية');S.cald=null;setDirty('cal',false);toast('تم حفظ الإجازة الأسبوعية');setCal()}
+  else if(b.id==='caldisc'){S.cald=null;setDirty('cal',false);setCal()}});
+{const sv=LS.get('att_set',null);if(sv)S.set=sv}
 migrateShifts();
 boot();
 window.addEventListener('load',()=>{if([typeof XLSX,typeof Chart,typeof jspdf,typeof html2canvas].includes('undefined'))toast('تنبيه: ملفات المكتبات المرفقة ناقصة، أعد تثبيت آخر نسخة من البرنامج',9000)});
