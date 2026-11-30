@@ -54,7 +54,7 @@ input[type=number]{width:80px;min-width:0}
 .charts{display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:14px}
 .chb{position:relative;height:250px}
 .chb h3,.card h3{margin:0 0 8px;font-size:14px}
-.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tabs{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
 .tabs button.act{background:var(--ac2);color:var(--ac);border-color:var(--ac)}
 .tw{overflow-x:auto}
 table{width:100%;border-collapse:collapse;min-width:720px}
@@ -91,6 +91,17 @@ tr.cl{cursor:pointer}
 .ms{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}.ms div{background:var(--ac2);border-radius:12px;padding:8px;text-align:center}.ms b{display:block;font-size:20px}.ms span{font-size:11px;color:var(--mut)}
 .al{display:flex;gap:8px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--bd)}.al.bad{color:var(--bad)}.al.warn{color:var(--warn)}
 .chb canvas{max-width:100%}
+.upd-dlg{border:1px solid var(--bd);border-radius:18px;padding:0;width:min(440px,92vw);background:var(--card);color:var(--tx);box-shadow:0 20px 60px rgba(0,0,0,.35);font-family:inherit}
+.upd-dlg::backdrop{background:rgba(15,18,32,.55)}
+.upd-head{display:flex;justify-content:space-between;align-items:center;padding:16px 20px;border-bottom:1px solid var(--bd)}
+.upd-head h2{margin:0;font-size:18px}
+.upd-x{border:0;background:none;font-size:18px;cursor:pointer;color:var(--mut);min-width:0;padding:4px 8px;box-shadow:none}
+.upd-body{padding:18px 20px;display:grid;gap:12px}
+.upd-body p{margin:0}
+.upd-status{font-size:13px;color:var(--mut)}
+.upd-bar{width:100%;height:12px;accent-color:var(--ac)}
+.upd-foot{display:flex;gap:10px;padding:14px 20px;border-top:1px solid var(--bd)}
+.upd-foot[hidden],.upd-x[hidden],.upd-bar[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -219,6 +230,7 @@ function parseRows(rows){
     out.sort((a,b)=>a.date.localeCompare(b.date))}
   if(!out.length)throw'لم أجد صفوفاً صالحة (تأكد من الاسم والتاريخ/الوقت)';
   out.fmt=raw?'raw':'daily';return out}
+const deptOf=r=>{const e=empOf(r),d=e&&String(e.dept||'').trim();return d&&d!=='غير محدد'?d:r.dept};
 function derive(r){const e=empOf(r),I=shInfo(e),st0=I.st,hrs=I.hrs;
   let st,h=0,lm=0,note='',lt='',wo=false;
   const hol=S.hol.find(x=>x.d===r.date),offDay=!!hol||I.off.includes(wd(r.date)),lv=leaveOf(ek(r),r.date);
@@ -230,7 +242,7 @@ function derive(r){const e=empOf(r),I=shInfo(e),st0=I.st,hrs=I.hrs;
   else if(st==='absent'){if(hol){st='off';note=hol.n||'عطلة رسمية'}else if(offDay){st='off';note='إجازة أسبوعية'}else if(lv){st='leave';note=LT[lv.ty][0];lt=lv.ty}}
   else if(offDay){wo=true;note=hol?('عمل في عطلة: '+(hol.n||'رسمية')):'عمل في يوم إجازة'}
   else if(st==='late'&&lv&&lv.ty==='excuse'){st='ok';lm=0;note='إذن'}
-  return{...r,st,h,lm,note,lt,wo,shn:I.name,sh:hrs,hb:!!I.hb,otm:I.otm,otr:I.otr,ot:I.otm==='off'?0:(wo?h:Math.max(0,h-hrs)),noOut:(st==='ok'||st==='late')&&r.outM==null}}
+  return{...r,dept:deptOf(r),st,h,lm,note,lt,wo,shn:I.name,sh:hrs,hb:!!I.hb,otm:I.otm,otr:I.otr,ot:I.otm==='off'?0:(wo?h:Math.max(0,h-hrs)),noOut:(st==='ok'||st==='late')&&r.outM==null}}
 function filtered(ns){const f=S.f,q=norm(f.q);
   return S.raw.map(derive).filter(r=>(!S.only||S.only.has(ek(r)))&&(!q||norm(r.name).includes(q)||norm(r.id).includes(q))&&(!f.dept||r.dept===f.dept)&&(ns||!f.st||r.st===f.st)&&(!f.shift||(f.shift==='none'?!shiftOf(empOf(r)):(empOf(r)&&empOf(r).sh===f.shift)))&&(!f.from||r.date>=f.from)&&(!f.to||r.date<=f.to))}
 function aggEmp(recs){const m=new Map();
@@ -243,7 +255,7 @@ function aggEmp(recs){const m=new Map();
 function kpi(recs,emps){const R=recs.filter(r=>r.st!=='off'&&r.st!=='leave'),n=R.length,ab=R.filter(r=>r.st==='absent').length,lt=R.filter(r=>r.st==='late').length,pr=n-ab,hs=R.filter(r=>r.h>0);
   return{emps:emps.length,n,rate:n?pr/n*100:0,late:lt,abs:ab,avg:hs.length?hs.reduce((a,r)=>a+r.h,0)/hs.length:0,ot:R.reduce((a,r)=>a+r.ot,0),ok:pr-lt,lv:recs.filter(r=>r.st==='leave').length}}
 
-function render(){fillShf();
+function render(){fillShf();fillDept();
   const recs=filtered(),emps=aggEmp(recs),K=kpi(recs,emps),tab=S.tab;
   $('#sub').textContent=`${S.raw.length} سجل • ${new Set(S.raw.map(r=>r.name)).size} موظف`;
   $('#kpis').classList.toggle('hide',tab!=='pay');$('#dashx').classList.toggle('hide',tab!=='emp');$('#paycfg').classList.toggle('hide',tab!=='pay');
@@ -275,12 +287,14 @@ function openEmp(e){
   <div class="tw">${recTable(rs,false)}</div>`;
   $('#mod').classList.add('on');$('#cl').onclick=()=>$('#mod').classList.remove('on')}
 
+function fillDept(){const el=$('#dept');if(!el)return;const v=S.f.dept||'',L=[...new Set([...S.raw.map(deptOf),...S.ros.map(e=>String(e.dept||'').trim()).filter(d=>d&&d!=='غير محدد')])].sort();
+  el.innerHTML='<option value="">كل الأقسام</option>'+L.map(d=>`<option>${esc(d)}</option>`).join('');if(v&&!L.includes(v))S.f.dept='';el.value=S.f.dept||''}
 function showData(){
   const ds=S.raw.map(r=>r.date).sort();
   S.f={q:'',dept:'',st:'',from:'',to:'',shift:''};
   $('#from').min=$('#to').min=ds[0];$('#from').max=$('#to').max=ds[ds.length-1];
   ['q','from','to'].forEach(i=>$('#'+i).value='');$('#st').value='';
-  $('#dept').innerHTML='<option value="">كل الأقسام</option>'+[...new Set([...S.raw.map(r=>r.dept),...S.ros.map(e=>e.dept).filter(Boolean)])].sort().map(d=>`<option>${esc(d)}</option>`).join('');
+  fillDept();
   $('#pdf').disabled=$('#pdf2').disabled=false;setView('dash')}
 function sheetRows(ws){const a=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:true});
   const all=Object.values(ALIAS).flat().map(norm);let hi=0,best=-1;
@@ -390,18 +404,19 @@ function theme(){const t=document.documentElement.getAttribute('data-theme'),dar
   document.documentElement.setAttribute('data-theme',n);LS.set('att_theme',n);if(S.view==='dash'&&S.raw.length)render()}
 function showLogin(){const setup=!S.users.length,c=S.co;S.me=null;$('#shell').classList.add('hide');$('#login').classList.remove('hide');
   const F=(id,l,t='text')=>`<div class="fld" style="margin-bottom:8px">${l}<input id="${id}" type="${t}" style="width:100%" ${t==='password'?'':'dir="ltr"'}></div>`;
-  $('#login').innerHTML=`<div class="card" style="width:min(400px,100%)"><div style="text-align:center;margin-bottom:14px">${c.logo?`<img src="${c.logo}" alt="" style="max-height:70px;max-width:200px;object-fit:contain">`:'<div style="font-size:40px">🔐</div>'}<h2 style="margin:6px 0 2px">${esc(coName()||'لوحة الحضور والانصراف')}</h2><div class="note">${setup?'أول تشغيل: أنشئ حساب مدير النظام':'تسجيل الدخول'}</div></div>${setup?F('ln','الاسم الكامل'):''}${F('lu','اسم المستخدم')}${F('lp','كلمة السر','password')}${setup?F('lp2','تأكيد كلمة السر','password'):''}<div class="note" id="lerr" style="color:var(--bad);min-height:18px"></div><button class="pri" id="lgb" style="width:100%">${setup?'إنشاء الحساب والدخول':'دخول'}</button></div>`;
+  $('#login').innerHTML=`<div class="card" style="width:min(400px,100%)"><div style="text-align:center;margin-bottom:14px">${c.logo?`<img src="${c.logo}" alt="" style="max-height:70px;max-width:200px;object-fit:contain">`:'<div style="font-size:40px">🔐</div>'}<h2 style="margin:6px 0 2px">${esc(coName()||'لوحة الحضور والانصراف')}</h2><div class="note">${setup?'أول تشغيل: أنشئ حساب مدير النظام':'تسجيل الدخول'}</div></div>${setup?F('ln','الاسم الكامل'):''}${F('lu','اسم المستخدم')}${F('lp','كلمة السر','password')}${setup?F('lp2','تأكيد كلمة السر','password'):''}<div class="note" id="lerr" style="color:var(--bad);min-height:18px"></div><button class="pri" id="lgb" style="width:100%">${setup?'إنشاء الحساب والدخول':'دخول'}</button>${setup?'':'<div style="text-align:center;margin-top:10px"><button type="button" id="lfp" style="border:0;background:none;box-shadow:none;color:var(--ac);min-width:0;padding:4px 8px">نسيت كلمة السر؟</button></div>'}</div>`;
   const er=m=>{$('#lerr').textContent=m};
+  if($('#lfp'))$('#lfp').onclick=()=>forgotPw($('#lu').value.trim());
   $('#lgb').onclick=async()=>{const u=$('#lu').value.trim().toLowerCase(),p=$('#lp').value;
     if(setup){if(!u||p.length<4)return er('اكتب اسم مستخدم وكلمة سر لا تقل عن 4 أحرف');if(p!==$('#lp2').value)return er('كلمتا السر غير متطابقتين');
       const salt=Math.random().toString(36).slice(2);S.users.push({u,name:$('#ln').value.trim()||u,salt,h:await hp(p,salt),role:'admin',perms:[],on:true});LS.set('att_users',S.users);S.me=S.users[0];logA('إنشاء حساب المدير');enter()}
     else{const x=S.users.find(y=>y.u===u&&y.on);if(!x||x.h!==await hp(p,x.salt))return er('اسم المستخدم أو كلمة السر غير صحيحة');S.me=x;logA('تسجيل دخول');enter()}}}
 function enter(){$('#login').classList.add('hide');$('#shell').classList.remove('hide');applyBrand();
   const f=NAV.find(n=>allowed(n[3]));S.nav=f?f[0]:'dash';if(S.raw.length)showData();if(!f)toast('لا توجد صلاحيات لهذا الحساب، راجع المدير');navTo(S.nav)}
-function setPage(){const tabs=[['co','بيانات الشركة','settings'],['cal','الإجازات والعطلات','settings'],['lock','قفل الأشهر','lock'],['users','المستخدمون والصلاحيات','users'],['sys','النظام والبيانات','settings'],['log','سجل النشاط','log']].filter(t=>can(t[2]));
+function setPage(){const tabs=[['co','بيانات الشركة','settings'],['cal','الإجازات والعطلات','settings'],['lock','قفل الأشهر','lock'],['users','المستخدمون والصلاحيات','users'],['sys','النظام والبيانات','settings'],['upd','الإصدار والتحديثات','settings'],['log','سجل النشاط','log']].filter(t=>can(t[2]));
   if(!tabs.find(t=>t[0]===S.st))S.st=tabs[0]?tabs[0][0]:'';
   $('#set').innerHTML=`<div class="tabs">${tabs.map(t=>`<button data-st="${t[0]}" class="${S.st===t[0]?'act':''}">${t[1]}</button>`).join('')}</div><div class="card" id="setb"></div>`;
-  ({co:setCo,cal:setCal,lock:setLocks,users:setUsers,sys:setSys,log:setLog}[S.st]||(()=>{}))()}
+  ({co:setCo,cal:setCal,lock:setLocks,users:setUsers,sys:setSys,upd:setUpd,log:setLog}[S.st]||(()=>{}))()}
 const CF=[['name','اسم الشركة'],['activity','النشاط'],['addr','العنوان'],['phone','الهاتف'],['email','البريد الإلكتروني'],['web','الموقع الإلكتروني'],['tax','الرقم الضريبي'],['cr','السجل التجاري']];
 function setCo(){const c={...S.co,...S.cod};$('#setb').innerHTML=`<h3>بيانات الشركة</h3><div style="display:flex;gap:18px;flex-wrap:wrap"><div style="width:190px;text-align:center"><div style="height:120px;border:1px dashed var(--bd);border-radius:14px;display:flex;align-items:center;justify-content:center;margin-bottom:8px;padding:6px">${c.logo?`<img src="${c.logo}" style="max-width:100%;max-height:100%;object-fit:contain">`:'<span class="note">لا يوجد لوجو</span>'}</div><input type="file" id="lgf" accept="image/*" class="hide"><button id="lgs">رفع لوجو</button> ${c.logo?'<button id="lgd">حذف</button>':''}</div><div style="flex:1;min-width:260px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">${CF.map(([k,l])=>`<div class="fld">${l}<input data-co="${k}" value="${esc(c[k])}" style="width:100%"></div>`).join('')}</div></div><div class="bar" style="margin:14px 0 0;align-items:center"><button class="pri" id="cosave" ${S.dirty.co?'':'disabled'}>💾 حفظ بيانات الشركة</button><button id="codisc">تراجع</button><span id="codirty" class="note" style="color:var(--warn)">${S.dirty.co?'● تعديلات غير محفوظة':''}</span></div><div class="note" style="margin-top:8px">لن تظهر التغييرات في الشاشة والتقارير إلا بعد الضغط على «حفظ».</div>`}
 function setLogo(f){const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const m=Math.min(1,360/Math.max(im.width,im.height)),cv=document.createElement('canvas');cv.width=Math.round(im.width*m);cv.height=Math.round(im.height*m);cv.getContext('2d').drawImage(im,0,0,cv.width,cv.height);
@@ -434,6 +449,58 @@ async function restore(f){try{const d=JSON.parse(await f.text()),ks=Object.keys(
 function wipe(all){if(!confirm(all?'سيتم مسح سجلات الحضور وقائمة الموظفين نهائيًا. متابعة؟':'سيتم مسح كل سجلات الحضور نهائيًا. متابعة؟'))return;
   S.raw=[];saveRaw();if(all){S.ros=[];saveRos()}logA(all?'مسح الحضور والموظفين':'مسح سجلات الحضور');$('#pdf').disabled=$('#pdf2').disabled=true;toast('تم المسح')}
 function setLog(){$('#setb').innerHTML=`<h3>سجل النشاط (آخر ${Math.min(100,S.log.length)})</h3><div class="tw"><table><thead><tr><th>الوقت</th><th>المستخدم</th><th>العملية</th></tr></thead><tbody>${S.log.slice(0,100).map(l=>`<tr><td>${l.t}</td><td>${esc(l.u)}</td><td>${esc(l.m)}</td></tr>`).join('')||'<tr><td colspan="3" class="note">لا توجد عمليات</td></tr>'}</tbody></table></div>`}
+/* ---------- v1.5: نسيت كلمة السر + التحديث التلقائي ---------- */
+const RESET_CODE='12345678'; // كود استرجاع كلمة السر — غيّره من هنا لو حبيت
+function forgotPw(pre){const c=S.co,
+  F=(id,l,t='text')=>`<div class="fld" style="margin-bottom:8px">${l}<input id="${id}" type="${t}" style="width:100%" ${t==='password'?'':'dir="ltr"'}></div>`,
+  head=sub=>`<div style="text-align:center;margin-bottom:14px">${c.logo?`<img src="${c.logo}" alt="" style="max-height:70px;max-width:200px;object-fit:contain">`:'<div style="font-size:40px">🔑</div>'}<h2 style="margin:6px 0 2px">استرجاع كلمة السر</h2><div class="note">${sub}</div></div>`,
+  back='<button type="button" id="fpb" style="width:100%;margin-top:8px">رجوع لتسجيل الدخول</button>',
+  shell=h=>{$('#login').innerHTML=`<div class="card" style="width:min(400px,100%)">${h}</div>`;$('#fpb').onclick=showLogin};
+  const step1=()=>{shell(head('اكتب كود الاسترجاع')+F('fpc','كود الاسترجاع')+'<div class="note" id="fpe" style="color:var(--bad);min-height:18px"></div><button class="pri" id="fpn" style="width:100%">متابعة</button>'+back);
+    const go=()=>{if($('#fpc').value.trim()!==RESET_CODE){$('#fpe').textContent='الكود غير صحيح';return}step2()};
+    $('#fpn').onclick=go;$('#fpc').onkeydown=e=>{if(e.key==='Enter')go()};$('#fpc').focus()};
+  const step2=()=>{let us=S.users.filter(x=>x.on);if(!us.length)us=S.users;
+    if(!us.length){showLogin();return}
+    const dflt=(us.find(x=>x.u===String(pre||'').toLowerCase())||us.find(x=>x.role==='admin')||us[0]).u;
+    shell(head('اختر المستخدم واكتب كلمة السر الجديدة')+`<div class="fld" style="margin-bottom:8px">المستخدم<select id="fpu" style="width:100%">${us.map(x=>`<option value="${esc(x.u)}" ${x.u===dflt?'selected':''}>${esc(x.name||x.u)} (${esc(x.u)})</option>`).join('')}</select></div>`+F('fp1','كلمة السر الجديدة','password')+F('fp2','تأكيد كلمة السر الجديدة','password')+'<div class="note" id="fpe" style="color:var(--bad);min-height:18px"></div><button class="pri" id="fps" style="width:100%">حفظ كلمة السر الجديدة</button>'+back);
+    const er=m=>{$('#fpe').textContent=m};
+    const save=async()=>{const x=S.users.find(y=>y.u===$('#fpu').value),p=$('#fp1').value;
+      if(!x)return er('المستخدم غير موجود');if(p.length<4)return er('كلمة السر لا تقل عن 4 أحرف');if(p!==$('#fp2').value)return er('كلمتا السر غير متطابقتين');
+      x.salt=Math.random().toString(36).slice(2);x.h=await hp(p,x.salt);LS.set('att_users',S.users);logA('إعادة تعيين كلمة السر: '+x.u);
+      showLogin();$('#lu').value=x.u;$('#lerr').style.color='var(--ok)';$('#lerr').textContent='تم تغيير كلمة السر. سجّل دخولك بالكلمة الجديدة.';$('#lp').focus()};
+    $('#fps').onclick=save;$('#fp2').onkeydown=e=>{if(e.key==='Enter')save()};$('#fp1').focus()};
+  step1()}
+
+// التحديث التلقائي: يعمل فقط داخل برنامج ويندوز (Electron) لما يكون window.appUpdater معرّف من preload.js، وخارجه لا يفعل شيئًا.
+function setupUpdates(){const u=window.appUpdater;if(!u||!u.onUpdate)return;
+  let open=false,started=false,els=null;
+  const lock=l=>{els.foot.hidden=l;els.x.hidden=l};
+  function show(version){if(open)return;open=true;started=false;
+    const dlg=document.createElement('dialog');dlg.className='upd-dlg';dlg.dir='rtl';
+    dlg.innerHTML=`<div class="upd-head"><h2>يوجد تحديث متاح</h2><button class="upd-x" type="button" aria-label="إغلاق">✕</button></div><div class="upd-body"><p>هل تريد التحديث إلى نسخة <b dir="ltr" class="upd-ver"></b>؟</p><progress class="upd-bar" max="100" value="0" hidden></progress><p class="upd-status">بياناتك محفوظة ولن تتأثر بالتحديث.</p></div><div class="upd-foot"><button class="pri upd-yes" type="button">تحديث الآن</button><button class="upd-no" type="button">ليس الآن</button></div>`;
+    dlg.querySelector('.upd-ver').textContent=version;
+    els={dlg,x:dlg.querySelector('.upd-x'),foot:dlg.querySelector('.upd-foot'),bar:dlg.querySelector('.upd-bar'),status:dlg.querySelector('.upd-status')};
+    const close=()=>{dlg.close();dlg.remove();open=false;if(!started)try{u.dismissUpdate(version)}catch(e){}};
+    els.x.onclick=dlg.querySelector('.upd-no').onclick=close;
+    dlg.addEventListener('cancel',e=>{e.preventDefault();if(!started)close()});
+    dlg.querySelector('.upd-yes').onclick=async()=>{if(started)return;started=true;lock(true);els.bar.hidden=false;els.status.textContent='جاري تنزيل التحديث… لا تغلق البرنامج.';
+      let r=null;try{r=await u.downloadUpdate()}catch(e){r={ok:false,message:'تعذر تنزيل التحديث.'}}
+      if(r&&r.ok===false&&r.message){started=false;lock(false);els.bar.hidden=true;els.status.textContent=r.message}};
+    document.body.append(dlg);dlg.showModal()}
+  u.onUpdate(m=>{if(!m)return;
+    if(m.type==='available')show(m.version);
+    else if(m.type==='progress'&&els){els.bar.value=m.percent;els.status.textContent=`جاري تنزيل التحديث… ${m.percent}%`}
+    else if(m.type==='ready'&&started&&els){els.bar.value=100;els.status.textContent='تم التنزيل. جاري التثبيت وإعادة تشغيل البرنامج…';setTimeout(()=>{try{u.installUpdate()}catch(e){}},1200)}
+    else if(m.type==='error'&&els){started=false;lock(false);els.bar.hidden=true;els.status.textContent=m.message||'تعذر تنزيل التحديث.'}})}
+async function setUpd(){const box=$('#setb'),u=window.appUpdater,info=u&&u.getInfo?await u.getInfo().catch(()=>null):null;
+  if(!info){box.innerHTML='<h3>الإصدار والتحديثات</h3><p class="note">التحديث التلقائي متاح في برنامج ويندوز المثبّت فقط.</p>';return}
+  box.innerHTML='<h3>الإصدار والتحديثات</h3><p style="margin:8px 0">الإصدار الحالي: <b dir="ltr" id="cur-ver"></b></p><div class="note" style="margin:0 0 10px">يتحقق البرنامج من التحديثات عند التشغيل (يلزم اتصال بالإنترنت). بياناتك محفوظة ولا تتأثر بالتحديث.</div><button class="pri" id="chk" type="button">التحقق من وجود تحديث</button><p id="chk-msg" role="status" class="note"></p>';
+  $('#cur-ver').textContent=info.version;
+  const btn=$('#chk'),msg=$('#chk-msg');
+  btn.onclick=async()=>{btn.disabled=true;msg.textContent='جاري التحقق…';
+    try{const r=await u.checkUpdate();msg.textContent=(r&&r.message)||'';if(r&&r.detail){const s=document.createElement('small');s.dir='ltr';s.textContent=r.detail;msg.append(document.createElement('br'),s)}}
+    catch(e){msg.textContent='تعذر التحقق من التحديثات.'}
+    btn.disabled=false}}
 function boot(){const th=LS.get('att_theme','');if(th)document.documentElement.setAttribute('data-theme',th);applyBrand();showLogin()}
 $('#side').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
   if(b.dataset.n)navTo(b.dataset.n);else if(b.id==='thm')theme();else if(b.id==='lo'){if(!leaveOk())return;logA('تسجيل خروج');showLogin()}});
@@ -723,7 +790,7 @@ function shfEdit(id){const x=id?S.shifts.find(s=>s.id===id):{name:'',t:'fixed',s
   <div class="sf_hr" style="margin-top:8px"><div class="chips">${[6,7,7.5,8,9,12].map(h=>`<button data-hq="${h}">${fmtHrs(h)}</button>`).join('')}</div><div class="note" style="margin:8px 0 0">مثال: 7.5 = 7 ساعات ونصف. الموظف يقدر يحضر في أي وقت، والنظام يحسب كام ساعة اشتغل من بصمة الدخول لبصمة الخروج (حتى لو عدّت منتصف الليل). مفيش تأخير ولا سماحية في هذا النوع، وأي ساعات زيادة عن العدد المحدد تُحسب أوفر تايم لو مفعّل.</div></div>
   <div class="note" style="margin:12px 0 4px">أيام الإجازة الأسبوعية لهذه الوردية (لا تُخصم، والعمل فيها يُحسب إضافي):</div><div style="display:flex;gap:14px;flex-wrap:wrap" id="sf_off">${DN.map((n,i)=>`<label><input type="checkbox" data-so="${i}" ${(x.off||[]).includes(i)?'checked':''} ${ck}> ${n}</label>`).join('')}</div>
   <div class="card" style="margin-top:14px;padding:12px 14px"><label class="tgl"><input type="checkbox" id="sf_ot" ${x.ot===true?'checked':''}><i></i><span>تفعيل الأوفر تايم</span></label>
-    <div class="fld" id="sf_otw" style="margin-top:10px;max-width:260px">سعر ساعة الأوفر تايم (${cur})<input type="number" min="0" step="any" id="sf_otr" value="${+x.otr||''}" placeholder="مثال: 50"></div>
+    <div class="fld" id="sf_otw" style="margin-top:10px;max-width:260px">سعر ساعة الأوفر تايم (${cur})<input type="number" min="0" step="any" id="sf_otr" value="${+x.otr||''}" placeholder="50" style="width:150px"></div>
     <div class="note" id="sf_otn" style="margin:8px 0 0">${legacy?'هذه الوردية حاليًا تحسب الإضافي بمعامل الإضافي العام (إعدادات الرواتب). اتركها كما هي للإبقاء عليه، أو فعّل الزر لتحديد سعر ثابت للساعة، أو فعّله ثم أطفئه لإلغاء الأوفر تايم لها.':'عند التفعيل: كل ساعة زيادة عن ساعات الوردية تُضاف على الراتب بالسعر المحدد. عند الإيقاف: لا يُحسب أوفر تايم لموظفي هذه الوردية.'}</div></div>
   <div class="note" id="sf_msg" style="margin-top:8px"></div><div class="btns" style="margin-top:12px"><button class="pri" id="sf_save">حفظ</button><button id="sf_c">إلغاء</button></div>`;
   $('#mod').classList.add('on');$('#sf_c').onclick=()=>$('#mod').classList.remove('on');
@@ -839,7 +906,7 @@ $('#set').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)
   else if(b.id==='caldisc'){S.cald=null;setDirty('cal',false);setCal()}});
 {const sv=LS.get('att_set',null);if(sv)S.set=sv}
 migrateShifts();
-boot();
+boot();setupUpdates();
 window.addEventListener('load',()=>{if([typeof XLSX,typeof Chart,typeof jspdf,typeof html2canvas].includes('undefined'))toast('تنبيه: ملفات المكتبات المرفقة ناقصة، أعد تثبيت آخر نسخة من البرنامج',9000)});
 
 </script>
