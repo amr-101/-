@@ -36,7 +36,10 @@ ipcMain.handle('update-download', async () => {
   try { await autoUpdater.downloadUpdate(); return { ok: true }; }
   catch (e) { downloading = false; return explainUpdateError(e); }
 });
-ipcMain.handle('update-install', () => { if (autoUpdater) autoUpdater.quitAndInstall(true, true); }); // silent + إعادة تشغيل
+ipcMain.handle('update-install', () => {
+  try { require('./store').backupNow('pre-update'); } catch { /* ignore */ }   // نسخة احتياطية قبل التحديث
+  if (autoUpdater) autoUpdater.quitAndInstall(true, true);                      // silent + إعادة تشغيل
+});
 ipcMain.handle('update-dismiss', (_e, v) => { if (v) dismissedVersions.add(String(v)); });
 ipcMain.handle('app-info', () => ({ version: app.getVersion(), packaged: app.isPackaged }));
 ipcMain.handle('check-update', async () => {
