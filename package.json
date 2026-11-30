@@ -1,61 +1,41 @@
 {
-  "name": "attendance-dashboard",
-  "version": "1.1.0",
-  "description": "لوحة الحضور والانصراف - برنامج سطح المكتب",
-  "author": {
-    "name": "Eng. Amr Yousri",
-    "email": "support@attendance.local"
-  },
+  "name": "attendance-system",
+  "version": "1.0.0",
+  "description": "لوحة الحضور والانصراف والرواتب",
+  "author": "Attendance System",
   "main": "main.js",
   "scripts": {
-    "vendor": "node scripts/prepare.js",
-    "start": "node scripts/prepare.js && electron .",
-    "dist": "node scripts/prepare.js && electron-builder --publish never",
-    "dist:win": "node scripts/prepare.js && electron-builder --win --publish never",
-    "dist:mac": "node scripts/prepare.js && electron-builder --mac --publish never",
-    "dist:linux": "node scripts/prepare.js && electron-builder --linux --publish never"
+    "postinstall": "node scripts/copy-vendor.js",
+    "start": "electron .",
+    "dist": "electron-builder --win --x64 --publish never"
   },
   "dependencies": {
-    "@fontsource/cairo": "^5.0.0",
-    "chart.js": "4.4.1",
-    "html2canvas": "1.4.1",
-    "jspdf": "2.5.1",
-    "xlsx": "0.18.5"
+    "electron-updater": "^6.3.9"
   },
   "devDependencies": {
-    "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8",
+    "xlsx": "0.18.5",
+    "chart.js": "4.4.7",
+    "jspdf": "2.5.2",
+    "html2canvas": "1.4.1"
   },
   "build": {
     "appId": "com.attendance.dashboard",
-    "productName": "Attendance Dashboard",
-    "files": [
-      "main.js",
-      "src/**/*"
-    ],
-    "directories": {
-      "output": "dist"
-    },
+    "productName": "AttendanceSystem",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "preload.js", "updater-main.js", "index.html", "vendor/**", "build/icon.png"],
     "win": {
-      "target": [
-        "nsis",
-        "portable"
-      ]
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
-    },
-    "mac": {
-      "target": "dmg",
-      "category": "public.app-category.business"
-    },
-    "linux": {
-      "target": [
-        "AppImage",
-        "deb"
-      ],
-      "category": "Office"
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "shortcutName": "Attendance System"
     }
   }
 }

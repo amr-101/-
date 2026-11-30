@@ -1,27 +1,63 @@
+// main.js — برنامج الحضور والانصراف (Electron / ويندوز)
 const { app, BrowserWindow, Menu, shell } = require('electron');
 const path = require('path');
+const { setupAutoUpdate } = require('./updater-main');
 
-if (!app.requestSingleInstanceLock()) app.quit();
+app.setAppUserModelId('com.attendance.dashboard'); // لازم يطابق appId في package.json
 
-let win;
+let win = null;
+
 function createWindow() {
   win = new BrowserWindow({
-    width: 1360, height: 860, minWidth: 900, minHeight: 600,
+    width: 1366,
+    height: 850,
+    minWidth: 900,
+    minHeight: 600,
+    show: false,
     title: 'لوحة الحضور والانصراف',
-    autoHideMenuBar: true,
+    icon: path.join(__dirname, 'build', 'icon.png'),
     backgroundColor: '#f5f6fb',
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false
+    }
   });
-  Menu.setApplicationMenu(null);
-  win.loadFile(path.join(__dirname, 'src', 'index.html'));
-  // never navigate away from the app (e.g. a file dropped outside the drop zone)
-  win.webContents.on('will-navigate', (e) => e.preventDefault());
+
+  win.once('ready-to-show', () => { win.maximize(); win.show(); });
+  win.loadFile(path.join(__dirname, 'index.html'));
+
+  // الروابط الخارجية تُفتح في المتصفح، ولا تُفتح نوافذ داخل البرنامج
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) shell.openExternal(url);
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  // منع التنقل بعيدًا عن صفحة البرنامج (مثلًا لو تم سحب ملف وإفلاته فوق النافذة)
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url !== win.webContents.getURL()) e.preventDefault();
+  });
+  // F12 لأدوات المطوّر أثناء التطوير فقط (npm start)
+  if (!app.isPackaged) {
+    win.webContents.on('before-input-event', (_e, input) => {
+      if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
+    });
+  }
+  win.on('closed', () => { win = null; });
 }
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-app.whenReady().then(createWindow);
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();                                   // نسخة واحدة فقط من البرنامج
+} else {
+  app.on('second-instance', () => {
+    if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+  });
+  app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
+    createWindow();
+    setupAutoUpdate(() => win);                 // فحص التحديثات من GitHub (للنسخة المثبّتة فقط)
+  });
+  app.on('window-all-closed', () => app.quit());
+}
