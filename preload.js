@@ -32,6 +32,9 @@ contextBridge.exposeInMainWorld('appBackup', {
 contextBridge.exposeInMainWorld('appDevice', {
   test:        (cfg) => ipcRenderer.invoke('device-test', cfg),
   pull:        (cfg) => ipcRenderer.invoke('device-pull', cfg),
+  users:       (cfg) => ipcRenderer.invoke('device-users', cfg),
+  push:        (cfg, list) => ipcRenderer.invoke('device-push', cfg, list),
+  syncTime:    (cfg) => ipcRenderer.invoke('device-sync-time', cfg),
   watchGet:    () => ipcRenderer.invoke('watch-get'),
   watchChoose: () => ipcRenderer.invoke('watch-choose'),
   watchSet:    (on) => ipcRenderer.invoke('watch-set', on),

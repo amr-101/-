@@ -23,6 +23,16 @@ app.setAppUserModelId('com.attendance.dashboard'); // لازم يطابق appId 
 
 let win = null;
 
+const safeList = (d) => { try { return fs.readdirSync(d); } catch { return []; } };
+// يبحث عن صفحة الواجهة: index.html أولًا، ثم أي ملف index*.html أو أي .html (احتياطًا لو اتغيّر اسمه عند رفعه)
+function findPage() {
+  const want = path.join(__dirname, 'index.html');
+  if (fs.existsSync(want)) return want;
+  const l = safeList(__dirname).filter((n) => /\.html?$/i.test(n));
+  const pick = l.find((n) => /^index/i.test(n)) || l[0];
+  return pick ? path.join(__dirname, pick) : null;
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1366,
@@ -63,7 +73,12 @@ function createWindow() {
       } catch (e) { log('health-check failed', e && e.message); }
     }, 2500);
   });
-  win.loadFile(path.join(__dirname, 'index.html'));
+  const page = findPage();
+  if (page) win.loadFile(page);
+  else {
+    log('index.html missing in', __dirname, JSON.stringify(safeList(__dirname)));
+    win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent('<html dir="rtl"><body style="font-family:Segoe UI,Tahoma;padding:40px;background:#f5f6fb;color:#1b2033"><h2>ملف واجهة البرنامج (index.html) غير موجود داخل النسخة المثبّتة</h2><p>المشكلة في ملفات البناء وليست في بياناتك. تأكد أن ملف <b>index.html</b> موجود في جذر المشروع على GitHub (بجانب package.json) ثم أعد البناء.</p></body></html>'));
+  }
 
   // الروابط الخارجية تُفتح في المتصفح، ولا تُفتح نوافذ داخل البرنامج
   win.webContents.setWindowOpenHandler(({ url }) => {

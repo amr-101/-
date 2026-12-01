@@ -536,7 +536,8 @@ async function setUpd(){const box=$('#setb'),u=window.appUpdater,info=u&&u.getIn
     catch(e){msg.textContent='تعذر التحقق من التحديثات.'}
     btn.disabled=false}}
 /* ---------- ربط جهاز البصمة + استيراد تلقائي + واتساب ---------- */
-const DEV0={ip:'',port:4370,days:35,auto:0,last:'',msg:''};
+const DEV0={ip:'',port:4370,key:'',enc:'utf8',days:35,auto:0,autoSync:0,last:'',msg:''};
+const devTarget=c=>({ip:c.ip,port:c.port,key:c.key,enc:c.enc,days:c.days});
 const devCfg=()=>({...DEV0,...LS.get('att_dev',{})});
 const devSave=c=>LS.set('att_dev',c);
 const pm=ts=>{const m=ts.match(/(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})/);return m?{d:m[1],m:+m[2]*60+ +m[3]}:null};
@@ -559,7 +560,8 @@ async function quietFile(m){for(let i=0;i<25&&typeof XLSX==='undefined';i++)awai
   return false}
 async function drainDev(){if(devBusy||!devReady()||!devIdle())return;devBusy=true;try{while(devQ.length){const m=devQ.shift();try{await quietFile(m)}catch(e){console.warn('auto import failed',e)}}}finally{devBusy=false}}
 async function devPull(manual){const d=window.appDevice;if(!d)return{ok:false,message:'الربط المباشر متاح في برنامج ويندوز فقط'};
-  const c=devCfg();let r;try{r=await d.pull({ip:c.ip,port:c.port,days:c.days})}catch(e){r={ok:false,message:'تعذر تنفيذ السحب'}}
+  const c=devCfg();let r;try{if(c.autoSync&&can('employees')&&!S.dirty.ros){try{await syncUsers(true)}catch(e){}}
+  r=await d.pull(devTarget(c))}catch(e){r={ok:false,message:'تعذر تنفيذ السحب'}}
   const c2=devCfg();c2.last=new Date().toISOString().slice(0,16).replace('T',' ');
   if(!r.ok){c2.msg=r.message||'فشل السحب';devSave(c2);return r}
   if(!devReady()){c2.msg='';devSave(c2);return{ok:false,message:'سجّل الدخول أولًا'}}
@@ -571,21 +573,62 @@ if(window.appDevice){window.appDevice.onFile(m=>{devQ.push(m);drainDev()});
     if(c.last&&Date.now()-Date.parse(c.last.replace(' ','T'))<c.auto*60000)return;devBusy=true;try{await devPull(false)}finally{devBusy=false}},60000)}
 setInterval(()=>{if(devQ.length)drainDev()},5000);
 const _enter0=enter;enter=function(){_enter0();setTimeout(drainDev,800);setTimeout(onboard,500)};
+/* ---------- مزامنة الموظفين مع الجهاز ---------- */
+function userDiff(dv){const dm=new Map(dv.map(u=>[nid(u.userId),u])),pm=new Map(),noId=[],badId=[];
+  S.ros.forEach(e=>{const k=nid(e.id);if(!k)noId.push(e);else if(!/^\d{1,9}$/.test(String(e.id).trim()))badId.push(e);else if(!pm.has(k))pm.set(k,e)});
+  const onlyDev=dv.filter(u=>!pm.has(nid(u.userId))&&!(S.ros.some(e=>nid(e.id)===nid(u.userId)))),onlyProg=[...pm.entries()].filter(([k])=>!dm.has(k)).map(([,e])=>e),diff=[];let same=0;
+  pm.forEach((e,k)=>{const u=dm.get(k);if(!u)return;if(u.name&&e.name&&norm(u.name)!==norm(e.name))diff.push({e,u});else same++});
+  return{onlyDev,onlyProg,diff,same,noId,badId}}
+async function devFetchUsers(){const c=devCfg(),d=window.appDevice;if(!d)throw{message:'الربط المباشر متاح في برنامج ويندوز فقط'};const r=await d.users(devTarget(c));if(!r.ok)throw r;return r.users}
+async function applyUserSync(D,acts){/* acts: {add:[userId], push:[e], toDev:[e], toProg:[{e,u}]} */
+  let a=0,pu=0,nm=0,fail=0;const c=devCfg(),d=window.appDevice;
+  acts.add.forEach(u=>{if(!findEmp(u.userId,u.name)){S.ros.push({id:u.userId,name:u.name||u.userId,dept:'غير محدد',sal:0,rate:''});a++}});
+  acts.toProg.forEach(({e,u})=>{e.name=u.name;nm++});
+  if(a||nm)saveRos();
+  const list=[...acts.push,...acts.toDev].map(e=>({userId:String(e.id).trim(),name:e.name}));
+  if(list.length){const r=await d.push(devTarget(c),list);if(r.ok){pu=r.pushed;fail=r.failed.length}else throw r}
+  logA(`مزامنة موظفين مع الجهاز: أُضيف للبرنامج ${a}، أُرسل للجهاز ${pu}، أسماء ${nm}`+(fail?`، فشل ${fail}`:''));
+  return{a,pu,nm,fail}}
+async function syncUsers(silent){const dv=await devFetchUsers(),D=userDiff(dv);
+  const r=await applyUserSync(D,{add:D.onlyDev,push:D.onlyProg,toDev:[],toProg:[]});
+  if(r.a||r.pu){if(!silent)toast(`تمت المزامنة: ${r.a} للبرنامج، ${r.pu} للجهاز`,5000);if(S.view==='ros')rosView()}return r}
+async function syncUsersDialog(){if(!can('employees'))return toast('ليس لديك صلاحية الموظفين');if(S.dirty.ros)return toast('احفظ تعديلات الموظفين أولًا أو تراجع عنها');
+  toast('جارٍ قراءة موظفي الجهاز...',0);let dv;try{dv=await devFetchUsers()}catch(e){$('#toast').style.display='none';const o=$('#dv_out');if(o){o.textContent=(e&&e.message)||'تعذر الاتصال بالجهاز';o.style.color='var(--bad)'}return}
+  $('#toast').style.display='none';const D=userDiff(dv),sel=(id,opts)=>`<select data-sy="${id}" style="min-width:150px">${opts.map(o=>`<option value="${o[0]}">${o[1]}</option>`).join('')}</select>`;
+  const row=(n,l,rs)=>rs?`<h4 style="margin:12px 0 4px">${l} (${n})</h4><div class="tw" style="max-height:200px;overflow:auto"><table style="min-width:420px"><tbody>${rs}</tbody></table></div>`:'';
+  const r1=D.onlyDev.map((u,i)=>`<tr><td dir="ltr" style="width:90px">${esc(u.userId)}</td><td>${esc(u.name||'—')}</td><td>${sel('a'+i,[['y','إضافة للبرنامج'],['n','تجاهل']])}</td></tr>`).join('');
+  const r2=D.onlyProg.map((e,i)=>`<tr><td dir="ltr" style="width:90px">${esc(e.id)}</td><td>${esc(e.name)}</td><td>${sel('p'+i,[['y','إرسال للجهاز'],['n','تجاهل']])}</td></tr>`).join('');
+  const r3=D.diff.map((x,i)=>`<tr><td dir="ltr" style="width:90px">${esc(x.e.id)}</td><td>البرنامج: <b>${esc(x.e.name)}</b><br>الجهاز: <b>${esc(x.u.name)}</b></td><td>${sel('d'+i,[['n','بدون تغيير'],['dev','اعتماد اسم البرنامج في الجهاز'],['prog','اعتماد اسم الجهاز في البرنامج']])}</td></tr>`).join('');
+  $('#modc').innerHTML=`<h3 style="font-size:18px;margin:0 0 6px">مزامنة الموظفين مع الجهاز</h3><div class="note">على الجهاز ${dv.length} موظف • في البرنامج ${S.ros.length} • متطابق ${D.same}</div>
+  ${row(D.onlyDev.length,'موجودون في الجهاز فقط',r1)}${row(D.onlyProg.length,'موجودون في البرنامج فقط',r2)}${row(D.diff.length,'اختلاف في الاسم',r3)}
+  ${D.noId.length?`<div class="note" style="margin-top:10px;color:var(--warn)">${D.noId.length} موظف في البرنامج بدون كود — لا يمكن مزامنتهم. أضف الكود (نفس رقم الموظف على الجهاز).</div>`:''}${D.badId.length?`<div class="note" style="margin-top:6px;color:var(--warn)">${D.badId.length} موظف كودهم غير رقمي — الأجهزة تقبل أرقامًا فقط.</div>`:''}
+  ${!D.onlyDev.length&&!D.onlyProg.length&&!D.diff.length?'<div class="note" style="margin-top:12px;color:var(--ok)">✔ الموظفون متطابقون في الجهاز والبرنامج.</div>':''}
+  <div class="note" style="margin-top:10px">ملاحظة: أسماء الجهاز بحد أقصى حوالي 23 حرف، وبعض الأجهزة القديمة لا تعرض العربي — لو ظهر الاسم مشوّهًا على الجهاز استخدم أسماء إنجليزي هناك.</div>
+  <div class="btns" style="margin-top:14px"><button class="pri" id="sy_ok" ${D.onlyDev.length||D.onlyProg.length||D.diff.length?'':'disabled'}>تنفيذ المزامنة</button><button id="sy_x">إغلاق</button></div>`;
+  $('#mod').classList.add('on');$('#sy_x').onclick=()=>$('#mod').classList.remove('on');
+  $('#sy_ok').onclick=async()=>{const v=k=>{const e=document.querySelector(`[data-sy="${k}"]`);return e?e.value:'n'};
+    const acts={add:D.onlyDev.filter((_,i)=>v('a'+i)==='y'),push:D.onlyProg.filter((_,i)=>v('p'+i)==='y'),toDev:D.diff.filter((_,i)=>v('d'+i)==='dev').map(x=>x.e),toProg:D.diff.filter((_,i)=>v('d'+i)==='prog')};
+    $('#sy_ok').disabled=true;try{const r=await applyUserSync(D,acts);$('#mod').classList.remove('on');toast(`تمت المزامنة: أُضيف للبرنامج ${r.a}، أُرسل للجهاز ${r.pu}، أسماء ${r.nm}`+(r.fail?` • فشل ${r.fail}`:''),6000);if(S.view==='ros')rosView()}catch(e){$('#sy_ok').disabled=false;toast((e&&e.message)||'تعذرت المزامنة',6000)}}}
 async function setDev(){const d=window.appDevice,box=$('#setb');
   if(!d){box.innerHTML='<h3>جهاز البصمة</h3><p class="note">الربط المباشر بجهاز البصمة ومراقبة مجلد التصدير متاحان في برنامج ويندوز المثبّت. من المتصفح استخدم زر «رفع ملف حضور».</p>';return}
   const c=devCfg();let w={dir:'',on:false};try{w=await d.watchGet()}catch(e){}
   box.innerHTML=`<h3>الربط المباشر بجهاز البصمة (ZKTeco)</h3><div class="note" style="margin:0 0 10px">يسحب البرنامج البصمات من الجهاز عبر الشبكة المحلية (منفذ 4370) ويحوّلها لسجلات حضور تلقائيًا بدون تصدير ملفات. لا يمسح شيئًا من الجهاز.</div>
-  <div class="bar" style="margin:0 0 8px;align-items:flex-end;flex-wrap:wrap"><div class="fld"><label>عنوان IP الجهاز</label><input id="dv_ip" dir="ltr" placeholder="192.168.1.201" value="${esc(c.ip)}" style="width:170px"></div><div class="fld"><label>المنفذ</label><input id="dv_port" type="number" value="${c.port}" style="width:100px"></div><div class="fld"><label>سحب آخر (يوم)</label><input id="dv_days" type="number" min="1" max="400" value="${c.days}" style="width:100px"></div><div class="fld"><label>سحب تلقائي</label><select id="dv_auto">${[[0,'متوقف'],[15,'كل 15 دقيقة'],[30,'كل 30 دقيقة'],[60,'كل ساعة'],[240,'كل 4 ساعات']].map(a=>`<option value="${a[0]}" ${+c.auto===a[0]?'selected':''}>${a[1]}</option>`).join('')}</select></div></div>
-  <div class="bar" style="margin:0 0 8px"><button id="dv_test">اختبار الاتصال</button><button class="pri" id="dv_pull">سحب البصمات الآن</button></div>
+  <div class="bar" style="margin:0 0 8px;align-items:flex-end;flex-wrap:wrap"><div class="fld"><label>عنوان IP الجهاز</label><input id="dv_ip" dir="ltr" placeholder="192.168.1.201" value="${esc(c.ip)}" style="width:170px"></div><div class="fld"><label>المنفذ</label><input id="dv_port" type="number" value="${c.port}" style="width:100px"></div><div class="fld"><label>كلمة الاتصال (Comm Key)</label><input id="dv_key" dir="ltr" inputmode="numeric" placeholder="اتركها فاضية لو مفيش" value="${esc(c.key)}" style="width:170px"></div><div class="fld"><label>ترميز الأسماء</label><select id="dv_enc"><option value="utf8" ${c.enc!=='cp1256'?'selected':''}>UTF-8 (الافتراضي)</option><option value="cp1256" ${c.enc==='cp1256'?'selected':''}>Windows-1256 (عربي قديم)</option></select></div><div class="fld"><label>سحب آخر (يوم)</label><input id="dv_days" type="number" min="1" max="400" value="${c.days}" style="width:100px"></div><div class="fld"><label>سحب تلقائي</label><select id="dv_auto">${[[0,'متوقف'],[15,'كل 15 دقيقة'],[30,'كل 30 دقيقة'],[60,'كل ساعة'],[240,'كل 4 ساعات']].map(a=>`<option value="${a[0]}" ${+c.auto===a[0]?'selected':''}>${a[1]}</option>`).join('')}</select></div></div>
+  <div class="bar" style="margin:0 0 8px"><button id="dv_test">اختبار الاتصال</button><button class="pri" id="dv_pull">سحب البصمات الآن</button><button id="dv_time">ضبط ساعة الجهاز على ساعة الكمبيوتر</button></div>
+  <div class="note" style="margin:0 0 8px">كلمة الاتصال (Comm Key): من قائمة الجهاز <b>Menu ← Comm ← Comm Key</b> (الافتراضي 0 = بدون كلمة، اترك الخانة فاضية). نفس IP والمنفذ بتلاقيهم في <b>Menu ← Comm ← Ethernet</b>.</div>
+  <h3 style="margin-top:18px">مزامنة الموظفين مع الجهاز</h3><div class="note" style="margin:0 0 8px">يقارن موظفي الجهاز بموظفي البرنامج بالكود (رقم الموظف على الجهاز = كود الموظف هنا): تضيف موظفي الجهاز للبرنامج، وتبعت موظفي البرنامج للجهاز، وتعرض اختلاف الأسماء وأنت تختار. لا يحذف أي موظف من أي جهة.</div>
+  <div class="bar" style="margin:0 0 8px;align-items:center"><button class="pri" id="dv_sync">مقارنة ومزامنة الموظفين</button><label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="checkbox" id="dv_as" style="min-width:0;width:auto" ${c.autoSync?'checked':''}> دمج تلقائي مع كل سحب (إضافة موظفي الجهاز للبرنامج وإرسال موظفي البرنامج للجهاز)</label></div>
   <div id="dv_out" class="note">${esc(c.msg||'')}${c.last?' • آخر محاولة: '+esc(c.last):''}</div>
   <h3 style="margin-top:20px">مراقبة مجلد التصدير</h3><div class="note" style="margin:0 0 8px">لو برنامج الجهاز بيصدّر ملف Excel/CSV لمجلد معيّن، اختار المجلد وفعّل المراقبة: أي ملف جديد أو معدّل يُستورد تلقائيًا (الملفات الموجودة وقت التفعيل لا تُستورد).</div>
   <div class="bar" style="margin:0"><span>المجلد: <b dir="ltr">${esc(w.dir||'لم يُحدَّد')}</b></span><div class="sp"></div><button id="wt_pick">اختيار المجلد</button><button id="wt_on" class="${w.on?'':'pri'}" ${w.dir?'':'disabled'}>${w.on?'إيقاف المراقبة':'تفعيل المراقبة'}</button></div><div id="wt_out" class="note" style="margin-top:6px">${w.on?'المراقبة شغّالة ✔':''}</div>`;
-  const cur=()=>({ip:$('#dv_ip').value.trim(),port:+$('#dv_port').value||4370,days:+$('#dv_days').value||35,auto:+$('#dv_auto').value});
+  const cur=()=>({ip:$('#dv_ip').value.trim(),port:+$('#dv_port').value||4370,key:$('#dv_key').value.trim(),days:+$('#dv_days').value||35,enc:$('#dv_enc').value,auto:+$('#dv_auto').value,autoSync:$('#dv_as').checked?1:0});
   const keep=()=>{const n={...devCfg(),...cur()};devSave(n);return n};
-  ['dv_ip','dv_port','dv_days','dv_auto'].forEach(i=>$('#'+i).onchange=keep);
+  ['dv_ip','dv_port','dv_key','dv_enc','dv_days','dv_auto','dv_as'].forEach(i=>$('#'+i).onchange=keep);
   const out=(t,bad)=>{const o=$('#dv_out');o.textContent=t;o.style.color=bad?'var(--bad)':'var(--ok)'};
-  $('#dv_test').onclick=async()=>{const n=keep();out('جارٍ الاتصال...');const r=await d.test({ip:n.ip,port:n.port});out(r.ok?'✔ '+r.message+(r.users!=null?' • المستخدمون: '+r.users:'')+(r.logs!=null?' • البصمات المخزنة: '+r.logs:''):r.message,!r.ok)};
+  $('#dv_test').onclick=async()=>{const n=keep();out('جارٍ الاتصال...');const r=await d.test(devTarget(n));out(r.ok?'✔ '+r.message+(r.users!=null?' • الموظفون على الجهاز: '+r.users+(r.usersCap?' من '+r.usersCap:''):'')+(r.logs!=null?' • البصمات المخزنة: '+r.logs:'')+(r.time?' • وقت الجهاز: '+r.time+(Math.abs(r.diffMin)>=3?' (⚠ يختلف عن الكمبيوتر بـ '+Math.abs(r.diffMin)+' دقيقة — اضغط «ضبط ساعة الجهاز»)':''):''):r.message,!r.ok||(r.ok&&r.diffMin!=null&&Math.abs(r.diffMin)>=3&&false))};
+  $('#dv_time').onclick=async()=>{const n=keep();if(!confirm('سيتم ضبط ساعة الجهاز على وقت هذا الكمبيوتر الآن. متابعة؟'))return;out('جارٍ ضبط الوقت...');const r=await d.syncTime(devTarget(n));out(r.ok?'✔ تم ضبط ساعة الجهاز'+(r.after?': '+r.after:''):r.message,!r.ok);if(r.ok)logA('ضبط ساعة جهاز البصمة')};
   $('#dv_pull').onclick=async()=>{keep();out('جارٍ سحب البصمات... (قد يستغرق دقيقة مع السجلات الكبيرة)');const r=await devPull(true);out(r.ok?`✔ تم: ${r.recs} يوم حضور من ${r.count} بصمة${r.nw?' • موظفون جدد: '+r.nw:''}`:r.message,!r.ok)};
+  $('#dv_sync').onclick=()=>{keep();syncUsersDialog()};
   $('#wt_pick').onclick=async()=>{await d.watchChoose();setDev()};
   $('#wt_on').onclick=async()=>{const r=await d.watchSet(!w.on);if(r&&r.ok===false)toast(r.message||'تعذر',4000);setDev()}}
 const waLink=(ph,t)=>'https://wa.me/'+String(ph||'').replace(/\D/g,'')+'?text='+encodeURIComponent(t);

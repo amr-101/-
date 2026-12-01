@@ -1,10 +1,12 @@
 // device.js — الربط مع جهاز البصمة (عملية main)
-//  1) سحب مباشر من أجهزة ZKTeco عبر الشبكة (مكتبة node-zklib، منفذ 4370 افتراضيًا)
+//  1) ربط مباشر بأجهزة ZKTeco عبر الشبكة (zk-client.js، منفذ 4370، يدعم Comm Key):
+//     سحب الحضور، سحب الموظفين، إرسال الموظفين، ضبط وقت الجهاز.
 //  2) مراقبة مجلد التصدير: أي ملف Excel/CSV جديد أو معدّل يُرسل للواجهة لاستيراده تلقائيًا
-// الواجهة هي التي تحوّل الحركات لسجلات حضور وتدمجها بنفس مسار «رفع ملف حضور».
+// الواجهة هي التي تقارن الموظفين وتحوّل الحركات لسجلات حضور وتدمجها بنفس مسار «رفع ملف حضور».
 const { app, ipcMain, dialog, BrowserWindow } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const { withDevice } = require('./zk-client');
 
 let getWin = () => null;
 let watcher = null;
@@ -21,64 +23,95 @@ const sig = (st) => `${st.size}-${Math.round(st.mtimeMs)}`;
 
 // ---------- أخطاء مفهومة بالعربي ----------
 function explain(e, ip, port) {
-  const m = String((e && (e.message || e.code || (e.err && e.err.message))) || e || '');
+  const code = e && e.code, m = String((e && (e.message || e.code)) || e || '');
   let message = 'تعذر الاتصال بجهاز البصمة.';
-  if (/ETIMEDOUT|TIMEOUT|timed? ?out|EHOSTUNREACH|ENETUNREACH|ECONNREFUSED|ECONNRESET|EADDRNOTAVAIL|ENOTFOUND|EAI_AGAIN|socket/i.test(m)) {
-    message = `تعذر الوصول إلى جهاز البصمة على ${ip}:${port}. تأكد أن الجهاز شغّال ومتصل بنفس الشبكة، وأن رقم IP والمنفذ (الافتراضي 4370) صحيحين، وأن جدار الحماية لا يمنع الاتصال.`;
-  } else if (/Cannot find module/i.test(m)) {
-    message = 'مكتبة الاتصال بالجهاز (node-zklib) غير موجودة في هذه النسخة. أعد بناء البرنامج بعد npm install.';
-  }
+  if (code === 'AUTH') message = 'الجهاز رفض كلمة الاتصال (Comm Key). راجعها من قائمة الجهاز: Menu ← Comm ← Comm Key (الافتراضي 0 يعني بدون كلمة).';
+  else if (code === 'NET' || code === 'TIMEOUT' || /ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNREFUSED|ECONNRESET|ENOTFOUND/i.test(m)) message = `تعذر الوصول إلى جهاز البصمة على ${ip}:${port}. تأكد أن الجهاز شغّال ومتصل بنفس الشبكة، وأن رقم IP والمنفذ (الافتراضي 4370) صحيحين، وأن جدار الحماية لا يمنع الاتصال.`;
+  else if (code === 'REJECTED') message = 'الجهاز رفض العملية (ممكن تكون سعة الموظفين امتلأت أو الجهاز مشغول). جرّب مرة أخرى.';
+  else if (code === 'PROTO' || code === 'UNSUPPORTED') message = 'الجهاز ردّ بشكل غير متوقع (ممكن يكون موديل أو إصدار برنامج مختلف عن المدعوم). استخدم «مراقبة مجلد التصدير» أو «رفع ملف حضور» بدلًا من الربط المباشر.';
   return { ok: false, message, detail: m.replace(/\s+/g, ' ').slice(0, 200) };
 }
 
 function cleanTarget(cfg) {
   const ip = String((cfg && cfg.ip) || '').trim();
   const port = Math.round(+((cfg && cfg.port) || 4370));
+  const keyS = String((cfg && cfg.key) == null ? '' : cfg.key).trim();
   if (!/^[A-Za-z0-9.\-]{1,100}$/.test(ip)) return { error: 'اكتب عنوان IP صحيح للجهاز (مثال 192.168.1.201)' };
   if (!(port >= 1 && port <= 65535)) return { error: 'رقم المنفذ غير صحيح' };
-  return { ip, port };
+  if (keyS && !/^\d{1,6}$/.test(keyS)) return { error: 'كلمة الاتصال (Comm Key) أرقام فقط (حتى 6 أرقام)' };
+  return { ip, port, commKey: keyS ? +keyS : 0, enc: cfg && cfg.enc === 'cp1256' ? 'cp1256' : 'utf8' };
 }
 
-async function withDevice(ip, port, fn) {
-  const ZK = require('node-zklib');
-  const z = new ZK(ip, port, 10000, 4000);
-  await z.createSocket();
-  try { return await fn(z); }
-  finally { try { await z.disconnect(); } catch { /* ignore */ } }
-}
-const arr = (r) => (Array.isArray(r) ? r : (r && Array.isArray(r.data) ? r.data : []));
-
-async function test(cfg) {
+// يشغّل عملية على الجهاز ويحوّل أي خطأ لرسالة عربي مفهومة
+async function run(cfg, fn) {
   const t = cleanTarget(cfg); if (t.error) return { ok: false, message: t.error };
-  try {
-    const info = await withDevice(t.ip, t.port, async (z) => { try { return await z.getInfo(); } catch { return {}; } });
-    return { ok: true, users: info && info.userCounts != null ? info.userCounts : null, logs: info && info.logCounts != null ? info.logCounts : null, message: 'تم الاتصال بالجهاز بنجاح.' };
-  } catch (e) { return explain(e, t.ip, t.port); }
+  try { return await withDevice({ ip: t.ip, port: t.port, commKey: t.commKey, enc: t.enc }, fn); }
+  catch (e) { return explain(e, t.ip, t.port); }
 }
 
-async function pull(cfg) {
-  const t = cleanTarget(cfg); if (t.error) return { ok: false, message: t.error };
+const test = (cfg) => run(cfg, async (z) => {
+  const sz = await z.sizes();
+  let time = null; try { time = await z.getTime(); } catch { /* بعض الموديلات */ }
+  const diff = time ? Math.round((Date.parse(fmt(new Date()).replace(' ', 'T')) - Date.parse(time.replace(' ', 'T'))) / 60000) : null;
+  return { ok: true, message: 'تم الاتصال بالجهاز بنجاح.', users: sz.users, logs: sz.records, usersCap: sz.usersCap, recCap: sz.recCap, time, diffMin: diff };
+});
+
+const pull = (cfg) => run(cfg, async (z) => {
   const days = Math.min(400, Math.max(1, Math.round(+(cfg && cfg.days) || 35)));
   const since = Date.now() - days * 864e5;
-  try {
-    const { logs, users } = await withDevice(t.ip, t.port, async (z) => {
-      const logs = arr(await z.getAttendances());
-      let users = [];
-      try { users = arr(await z.getUsers()); } catch { /* بعض الأجهزة لا تُرجع المستخدمين */ }
-      return { logs, users };
-    });
-    const punches = [];
-    for (const l of logs) {
-      const d = l && l.recordTime ? new Date(l.recordTime) : null;
-      if (!d || isNaN(d) || d.getTime() < since) continue;
-      punches.push({ id: String(l.deviceUserId), ts: fmt(d) });
-      if (punches.length >= 300000) break;
+  const { users } = await z.getUsers();
+  const { logs } = await z.getAttendance(users);
+  const punches = [];
+  for (const l of logs) {
+    const d = new Date(l.ts.replace(' ', 'T'));
+    if (isNaN(d) || d.getTime() < since) continue;
+    punches.push({ id: String(l.userId), ts: l.ts });
+    if (punches.length >= 300000) break;
+  }
+  const names = {};
+  for (const u of users) if (u.userId && u.name && !/^NN-/.test(u.name)) names[String(u.userId)] = u.name;
+  return { ok: true, punches, names, total: logs.length, count: punches.length };
+});
+
+const getUsers = (cfg) => run(cfg, async (z) => {
+  const { users, sizes } = await z.getUsers();
+  return { ok: true, users: users.map((u) => ({ uid: u.uid, userId: String(u.userId), name: u.name })), usersCap: sizes.usersCap };
+});
+
+// إرسال موظفين للجهاز: الجدد يُضافون، والموجودون يُحدَّث اسمهم لو اختلف. لا يحذف أي موظف.
+const pushUsers = (cfg, list) => run(cfg, async (z) => {
+  const { users, sizes } = await z.getUsers();
+  const byId = new Map(users.map((u) => [String(u.userId), u]));
+  let nextUid = users.reduce((m, u) => Math.max(m, u.uid), 0) + 1, count = users.length;
+  const r = { ok: true, pushed: 0, added: 0, updated: 0, unchanged: 0, failed: [] };
+  for (const it of (Array.isArray(list) ? list : []).slice(0, 5000)) {
+    const userId = String((it && it.userId) || '').trim(), name = String((it && it.name) || '').trim() || userId;
+    if (!/^\d{1,9}$/.test(userId)) { r.failed.push({ userId, message: 'الكود لازم يكون أرقام فقط (حتى 9 أرقام)' }); continue; }
+    try {
+      const ex = byId.get(userId);
+      if (ex) {
+        if (ex.name !== name) { await z.setUser({ uid: ex.uid, userId, name, existing: ex }); r.updated++; r.pushed++; } else r.unchanged++;
+      } else {
+        if (sizes.usersCap && count >= sizes.usersCap) { r.failed.push({ userId, message: 'سعة الموظفين في الجهاز ممتلئة' }); continue; }
+        if (nextUid > 65535) { r.failed.push({ userId, message: 'تجاوز أقصى رقم داخلي للجهاز' }); continue; }
+        await z.setUser({ uid: nextUid, userId, name, existing: null });
+        byId.set(userId, { uid: nextUid, userId, name }); nextUid++; count++; r.added++; r.pushed++;
+      }
+    } catch (e) {
+      if (e && (e.code === 'NET' || e.code === 'TIMEOUT')) throw e;               // انقطع الاتصال: نوقف كله
+      r.failed.push({ userId, message: explain(e, '', '').message });
+      if (r.failed.length >= 20) break;
     }
-    const names = {};
-    for (const u of users) { if (u && u.userId != null && u.name) names[String(u.userId)] = String(u.name).replace(/\0/g, '').trim(); }
-    return { ok: true, punches, names, total: logs.length, count: punches.length };
-  } catch (e) { return explain(e, t.ip, t.port); }
-}
+  }
+  return r;
+});
+
+const syncTime = (cfg) => run(cfg, async (z) => {
+  const before = await z.getTime().catch(() => null);
+  await z.setTime(new Date());
+  const after = await z.getTime().catch(() => null);
+  return { ok: true, before, after };
+});
 
 // ---------- مراقبة المجلد ----------
 function sendFile(file, buf) {
@@ -118,6 +151,9 @@ function init(winGetter) {
   if (typeof winGetter === 'function') getWin = winGetter;
   ipcMain.handle('device-test', (_e, cfg) => test(cfg));
   ipcMain.handle('device-pull', (_e, cfg) => pull(cfg));
+  ipcMain.handle('device-users', (_e, cfg) => getUsers(cfg));
+  ipcMain.handle('device-push', (_e, cfg, list) => pushUsers(cfg, list));
+  ipcMain.handle('device-sync-time', (_e, cfg) => syncTime(cfg));
   ipcMain.handle('watch-get', () => watchState());
   ipcMain.handle('watch-choose', async (e) => {
     const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), { title: 'اختر المجلد الذي يُصدَّر إليه ملف الحضور', properties: ['openDirectory'] });
@@ -146,4 +182,4 @@ function init(winGetter) {
   }
 }
 
-module.exports = { init, _test: { explain, cleanTarget, pull, test, stopWatch } };
+module.exports = { init, _test: { explain, cleanTarget, pull, test, getUsers, pushUsers, syncTime, stopWatch } };
