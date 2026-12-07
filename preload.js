@@ -29,6 +29,15 @@ contextBridge.exposeInMainWorld('appBackup', {
   openFolder: () => ipcRenderer.invoke('backup-open')
 });
 
+contextBridge.exposeInMainWorld('appDb', {
+  info:       () => ipcRenderer.invoke('db-info'),
+  openFolder: () => ipcRenderer.invoke('db-open'),
+  saveFile:   (key, name, bytes) => ipcRenderer.invoke('file-save', key, name, bytes),
+  openFile:   (id) => ipcRenderer.invoke('file-open', id),
+  readFile:   (id) => ipcRenderer.invoke('file-read', id),
+  deleteFile: (id) => ipcRenderer.invoke('file-delete', id)
+});
+
 contextBridge.exposeInMainWorld('appDevice', {
   test:        (cfg) => ipcRenderer.invoke('device-test', cfg),
   pull:        (cfg) => ipcRenderer.invoke('device-pull', cfg),
@@ -48,4 +57,10 @@ contextBridge.exposeInMainWorld('appUpdater', {
   installUpdate:  () => ipcRenderer.invoke('update-install'),
   dismissUpdate:  (v) => ipcRenderer.invoke('update-dismiss', v),
   onUpdate:       (cb) => { ipcRenderer.on('update', (_e, msg) => cb(msg)); }
+});
+
+contextBridge.exposeInMainWorld('appLic', {
+  deviceInfo: () => ipcRenderer.invoke('device-info'),
+  get: () => ipcRenderer.invoke('lic-get'),
+  put: (st) => ipcRenderer.invoke('lic-put', st),
 });

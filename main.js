@@ -18,6 +18,7 @@ function log(...a) {
 const { setupAutoUpdate } = require('./updater-main');
 const store = require('./store');
 const device = require('./device');
+const license = require('./license-main');
 
 app.setAppUserModelId('com.attendance.dashboard'); // لازم يطابق appId في package.json
 
@@ -105,6 +106,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     store.init();                               // حفظ دائم + نسخ احتياطي (قبل فتح النافذة)
+    license.init();                             // الترخيص: رقم الجهاز + حالة التجربة/الاشتراك
     device.init(() => win);                     // ربط جهاز البصمة + مراقبة مجلد التصدير
     createWindow();
     setupAutoUpdate(() => win);                 // فحص التحديثات من GitHub (للنسخة المثبّتة فقط)
