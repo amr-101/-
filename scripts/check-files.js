@@ -1,7 +1,7 @@
 // يتأكد إن ملفات المشروع الأساسية موجودة في جذر المشروع قبل البناء، ويوقف البناء برسالة واضحة لو ناقصة
 const fs = require('fs'); const path = require('path');
 const root = path.join(__dirname, '..');
-const need = ['main.js', 'preload.js', 'store.js', 'device.js', 'zk-client.js', 'updater-main.js', 'index.html'];
+const need = ['main.js', 'preload.js', 'store.js', 'device.js', 'zk-client.js', 'updater-main.js', 'license-main.js', 'hr.js', 'lic.js', 'index.html'];
 const miss = need.filter((f) => !fs.existsSync(path.join(root, f)));
 if (miss.length) {
   console.error('\n❌ ملفات ناقصة في جذر المشروع: ' + miss.join(', '));
