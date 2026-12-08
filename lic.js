@@ -21,7 +21,7 @@
     if (DEVICE) return DEVICE; let info = null;
     try { info = window.appLic ? await window.appLic.deviceInfo() : null; } catch (e) { /* ignore */ }
     if (!info || !info.id) {
-      let id = ''; try { id = localStorage.getItem('att_dev') || ''; if (!id) { id = [...crypto.getRandomValues(new Uint8Array(8))].map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase().replace(/(.{4})(?=.)/g, '$1-'); localStorage.setItem('att_dev', id); } } catch (e) { id = 'BROW-SER0-0000-0000'; }
+      let id = ''; try { id = localStorage.getItem('att_lic_dev') || ''; if (!id) { id = [...crypto.getRandomValues(new Uint8Array(8))].map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase().replace(/(.{4})(?=.)/g, '$1-'); localStorage.setItem('att_lic_dev', id); } } catch (e) { id = 'BROW-SER0-0000-0000'; }
       info = { id, host: 'متصفح', os: navigator.platform || '', version: '' };
     }
     return (DEVICE = info);
@@ -176,6 +176,10 @@
   }
 
   ICO.key = '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>';
+  /* وضع القراءة فقط: لا نتصل بجهاز البصمة ولا نسحب بيانات لا يمكن حفظها (السجلات تبقى على الجهاز حتى التجديد) */
+  const _dp = devPull, _dd = drainDev;
+  devPull = async function () { if (isRO()) return { ok: false, message: 'وضع القراءة فقط — جدّد الاشتراك لسحب بيانات الجهاز (السجلات محفوظة على الجهاز ولن تضيع).' }; return _dp.apply(this, arguments); };
+  drainDev = async function () { if (isRO()) return; return _dd.apply(this, arguments); };
   /* شارة الشريط الجانبي */
   const _rs = renderSide;
   renderSide = function () {
