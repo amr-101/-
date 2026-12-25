@@ -36,6 +36,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .tgl input:checked+i:after{inset-inline-start:22px}
 .tgl input:focus-visible+i{outline:2px solid var(--ac);outline-offset:2px}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
+.fp-st{display:flex;gap:14px;justify-content:center;margin:18px 0 12px}.fp-st i{width:26px;height:26px;border-radius:50%;border:3px solid var(--bd);transition:.2s}.fp-st i.on{background:var(--ok);border-color:var(--ok)}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:18px;box-shadow:var(--sh);padding:16px}
 .drop{border:2px dashed var(--bd);border-radius:22px;text-align:center;padding:56px 20px;background:var(--card);cursor:pointer}
 .drop.on,.drop:hover{border-color:var(--ac);background:var(--ac2)}
@@ -613,6 +614,46 @@ async function syncUsersDialog(){if(!can('employees'))return toast('ليس لد�
   $('#sy_ok').onclick=async()=>{const v=k=>{const e=document.querySelector(`[data-sy="${k}"]`);return e?e.value:'n'};
     const acts={add:D.onlyDev.filter((_,i)=>v('a'+i)==='y'),push:D.onlyProg.filter((_,i)=>v('p'+i)==='y'),toDev:D.diff.filter((_,i)=>v('d'+i)==='dev').map(x=>x.e),toProg:D.diff.filter((_,i)=>v('d'+i)==='prog')};
     $('#sy_ok').disabled=true;try{const r=await applyUserSync(D,acts);$('#mod').classList.remove('on');toast(`تمت المزامنة: أُضيف للبرنامج ${r.a}، أُرسل للجهاز ${r.pu}، أسماء ${r.nm}`+(r.fail?` • فشل ${r.fail}`:''),6000);if(S.view==='ros')rosView()}catch(e){$('#sy_ok').disabled=false;toast((e&&e.message)||'تعذرت المزامنة',6000)}}}
+/* ---------- تسجيل بصمة موظف على الجهاز ---------- */
+const FINGERS=[[6,'السبابة اليمنى'],[5,'الإبهام الأيمن'],[7,'الوسطى اليمنى'],[8,'البنصر الأيمن'],[9,'الخنصر الأيمن'],[3,'السبابة اليسرى'],[4,'الإبهام الأيسر'],[2,'الوسطى اليسرى'],[1,'البنصر الأيسر'],[0,'الخنصر الأيسر']];
+const fpOn=()=>!!(window.appDevice&&window.appDevice.enroll);
+let FP=null;/* الجلسة المفتوحة: {run,draw} */
+const nextCode=()=>String(S.ros.reduce((m,e)=>/^\d{1,9}$/.test(String(e.id||'').trim())?Math.max(m,+e.id):m,0)+1);
+function fpEnroll(e,auto){if(!fpOn())return toast('تسجيل البصمة متاح في برنامج ويندوز فقط');if(!can('employees'))return toast('ليس لديك صلاحية الموظفين');
+  if(window.licRO&&window.licRO())return toast('وضع القراءة فقط — جدّد الاشتراك لتسجيل البصمات',4000);
+  if(FP&&FP.run)return toast('يوجد تسجيل بصمة شغّال الآن');
+  const id=String(e.id||'').trim();if(!/^\d{1,9}$/.test(id))return toast('أضف للموظف كود أرقام فقط (حتى 9 أرقام) واحفظه أولًا، ثم سجّل البصمة',5000);
+  if(!devCfg().ip)return toast('اضبط عنوان IP الجهاز أولًا من: الإعدادات ← جهاز البصمة',5000);
+  $('#modc').innerHTML=`<h3 style="font-size:18px;margin:0">تسجيل بصمة</h3><div class="note" style="margin:0 0 12px">${esc(e.name)} • كود <span dir="ltr">${esc(id)}</span></div>
+  <div class="fld" style="max-width:260px"><label for="fp_f">الإصبع</label><select id="fp_f">${FINGERS.map(f=>`<option value="${f[0]}">${f[1]}</option>`).join('')}</select></div>
+  <div class="fp-st" aria-hidden="true"><i></i><i></i><i></i></div><p id="fp_m" role="status" aria-live="polite" style="text-align:center;margin:0 0 14px;font-weight:600;min-height:44px"></p>
+  <div class="btns" style="justify-content:center"><button class="pri" id="fp_go"></button><button id="fp_x"></button></div>`;
+  $('#mod').classList.add('on');
+  const me=FP={run:false,p:null},alive=()=>FP===me&&!!$('#fp_m');
+  const msg=(t,c)=>{if(!alive())return;$('#fp_m').textContent=t;$('#fp_m').style.color=c||''};
+  const dots=n=>{if(alive())document.querySelectorAll('.fp-st i').forEach((d,i)=>d.classList.toggle('on',i<n))};
+  const ui=l=>{if(!alive())return;$('#fp_go').hidden=me.run;$('#fp_go').textContent=l||'ابدأ التسجيل';$('#fp_f').disabled=me.run;$('#fp_x').textContent=me.run?'إلغاء':'إغلاق';$('#fp_x').disabled=false};
+  me.stop=()=>{if(me.run)window.appDevice.enrollCancel()};
+  me.p=p=>{if(!me.run)return;dots(p.samples||0);const n=p.samples||0;
+    if(p.step==='connect')msg('جارٍ الاتصال بالجهاز وإرسال الموظف…');
+    else if(p.step==='ready')msg('الجهاز جاهز. خلّي الموظف يحط صباعه على الجهاز (3 مرات).','var(--ac)');
+    else if(p.step==='finger')msg('جارٍ قراءة البصمة…','var(--ac)');
+    else if(p.step==='sample')msg(n>=3?'تم أخذ 3 قراءات، جارٍ الحفظ…':`تمام، القراءة ${n} من 3. ارفع الصباع وحطه تاني.`,'var(--ac)');
+    else if(p.step==='bad')msg('القراءة مش واضحة. ارفع الصباع وحطه تاني كويس.','var(--warn)')};
+  const go=async force=>{if(me.run)return;if(devBusy)return msg('البرنامج بيسحب بيانات من الجهاز الآن. استنى لحظات وجرّب تاني.','var(--warn)');
+    me.run=devBusy=true;const f=+$('#fp_f').value,fn=(FINGERS.find(x=>x[0]===f)||[])[1];ui();dots(0);msg('جارٍ الاتصال بالجهاز وإرسال الموظف…');
+    let r;try{r=await window.appDevice.enroll(devTarget(devCfg()),{userId:id,name:e.name,finger:f,force:!!force})}catch(x){r={ok:false,message:'تعذر تنفيذ العملية'}}
+    me.run=devBusy=false;
+    if(r.ok){logA(`تسجيل بصمة: ${e.name} (${fn})`);if(!alive())return toast('تم تسجيل بصمة '+e.name);dots(3);msg('✔ تم تسجيل البصمة. الموظف يقدر يبصم من دلوقتي.','var(--ok)');ui('تسجيل إصبع آخر');return}
+    if(!alive())return r.reason==='cancelled'?0:toast(r.message||'لم يتم تسجيل البصمة',5000);
+    dots(0);ui('إعادة المحاولة');
+    if(r.conflict){msg(r.message+' راجع الكود، أو أكمل لو هو نفس الشخص.','var(--warn)');$('#fp_go').textContent='نفس الشخص، أكمل';$('#fp_go').onclick=()=>{$('#fp_go').onclick=()=>go();go(true)};return}
+    msg(r.message||'لم يتم تسجيل البصمة','var(--bad)')};
+  $('#fp_go').onclick=()=>go();
+  $('#fp_x').onclick=()=>{if(me.run){$('#fp_x').disabled=true;msg('جارٍ الإلغاء…');me.stop()}else{FP=null;$('#mod').classList.remove('on')}};
+  ui();msg('خلّي الموظف يقف جنب الجهاز، واختر الإصبع ثم اضغط «ابدأ التسجيل».');if(auto)go()}
+if(fpOn())window.appDevice.onEnroll(p=>{if(FP&&FP.p)FP.p(p)});
+$('#mod').addEventListener('click',ev=>{if(ev.target.id==='mod'&&FP){FP.stop();FP=null}});
 async function setDev(){const d=window.appDevice,box=$('#setb');
   if(!d){box.innerHTML='<h3>جهاز البصمة</h3><p class="note">الربط المباشر بجهاز البصمة ومراقبة مجلد التصدير متاحان في برنامج ويندوز المثبّت. من المتصفح استخدم زر «رفع ملف حضور».</p>';return}
   const c=devCfg();let w={dir:'',on:false};try{w=await d.watchGet()}catch(e){}
@@ -796,7 +837,7 @@ function rosView(){const sv=can('salaries'),sh=can('shifts'),I=(i,f,v,x='')=>`<i
   const cell=(i,e,c)=>c[3]==='sel'?`<select data-i="${i}" data-f="sh" ${sh?'':'disabled'}><option value="">بدون وردية (دوام افتراضي)</option>${S.shifts.map(x=>`<option value="${x.id}" ${e.sh===x.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select>`:I(i,c[0],val(e,c[0]),c[3]);
   const fo=`<option value="">كل الموظفين</option><option value="none" ${S.rsh==='none'?'selected':''}>بدون وردية (${S.ros.filter(e=>!shiftOf(e)).length})</option>${S.shifts.map(x=>`<option value="${x.id}" ${S.rsh===x.id?'selected':''}>${esc(x.name)} (${S.ros.filter(e=>e.sh===x.id).length})</option>`).join('')}`;
   $('#ros').innerHTML=`<div id="rbulk" class="bar card hide" style="padding:10px 14px;margin-bottom:10px;align-items:center"></div><div class="card"><div class="bar" style="margin:0 0 10px;align-items:center"><h3 style="margin:0">الموظفون (${vis.length}${vis.length!==S.ros.length?' من '+S.ros.length:''})</h3><div class="fld" style="flex-direction:row;align-items:center;gap:6px">الوردية:<select id="rf_sh" style="min-width:170px">${fo}</select></div><div class="sp"></div><span id="rdirty" class="note" style="color:var(--warn)">${S.dirty.ros?'● تعديلات غير محفوظة':''}</span><button class="pri" id="rsave" ${S.dirty.ros?'':'disabled'}>💾 حفظ التعديلات</button><button id="rdisc">تراجع</button><button id="radd">+ إضافة موظف</button><button id="rimp">استيراد من Excel</button>${can('export_xl')?'<button data-bk="ros" data-ba="xlall">⬇ تصدير Excel</button>':''}</div>
-  <div class="tw">${vis.length?`<table style="min-width:${500+cols.length*150}px"><thead><tr>${cbH('ros')}${cols.map(c=>`<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${vis.map(i=>{const e={...S.ros[i],...(S.rd[i]||{})};return`<tr>${cbD('ros',String(i))}${cols.map(c=>`<td style="min-width:${c[2]}px">${cell(i,e,c)}</td>`).join('')}<td><button data-del="${i}">حذف</button></td></tr>`}).join('')}</tbody></table>`:'<p class="note">لا يوجد موظفين في هذا العرض.</p>'}</div>
+  <div class="tw">${vis.length?`<table style="min-width:${500+cols.length*150}px"><thead><tr>${cbH('ros')}${cols.map(c=>`<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${vis.map(i=>{const e={...S.ros[i],...(S.rd[i]||{})};return`<tr>${cbD('ros',String(i))}${cols.map(c=>`<td style="min-width:${c[2]}px">${cell(i,e,c)}</td>`).join('')}<td style="white-space:nowrap">${fpOn()?`<button data-fp="${i}">تسجيل بصمة</button> `:''}<button data-del="${i}">حذف</button></td></tr>`}).join('')}</tbody></table>`:'<p class="note">لا يوجد موظفين في هذا العرض.</p>'}</div>
   <div class="note">عدّل ما تشاء ثم اضغط «حفظ التعديلات» لتثبيته. الوردية تحدد بداية ونهاية الدوام والسماحية والاستراحة وأيام الإجازة. الخانات الفارغة تستخدم الإعدادات الافتراضية. تاريخ التعيين / ترك العمل: الأيام خارج الخدمة لا تُحسب غيابًا ويُحتسب الراتب بنسبة الأيام.</div></div>`;refreshBulk('ros')}
 async function impRoster(f){if(needSave())return;try{const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});
   const rows=sheetRows(wb.Sheets[wb.SheetNames[0]]),keys=Object.keys(rows[0]||{}),map={};
@@ -816,6 +857,7 @@ $('#ros').addEventListener('input',e=>{const t=e.target,i=t.dataset.i;if(i==null
 $('#ros').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
   if(b.id==='radd'){if(needSave())return;empAdd()}else if(b.id==='rsave')saveRosDraft();else if(b.id==='rdisc'){S.rd={};setDirty('ros',false);rosView()}
   else if(b.id==='rimp')$('#rfile').click();
+  else if(b.dataset.fp!=null){if(needSave())return;fpEnroll(S.ros[+b.dataset.fp])}
   else if(b.dataset.del!=null&&(S.dirty.ros?(toast('احفظ تعديلاتك أولًا أو تراجع عنها'),false):confirm('حذف هذا الموظف من القائمة؟'))){const _u=undoSnap();S.ros.splice(+b.dataset.del,1);offerUndo('تم حذف الموظف',_u);SEL.ros.clear();saveRos();rosView()}});
 $('#rfile').onchange=e=>{if(e.target.files[0])impRoster(e.target.files[0]);e.target.value=''};
 S.dirty={};S.rd={};S.cod={};S.cald=null;S.lbd={};
@@ -1133,11 +1175,14 @@ function saveRosDraft(){const idx=Object.keys(S.rd);if(!idx.length){setDirty('ro
   for(const i of idx){const m={...S.ros[i],...S.rd[i]};if(!String(m.name||'').trim())return toast('اسم الموظف مطلوب (الصف '+(+i+1)+')');if(m.hd&&m.td&&m.td<m.hd)return toast('تاريخ ترك العمل قبل تاريخ التعيين: '+m.name)}
   idx.forEach(i=>Object.assign(S.ros[i],S.rd[i]));saveRos();logA(`حفظ تعديلات ${idx.length} موظف`);S.rd={};setDirty('ros',false);toast(`تم حفظ تعديلات ${idx.length} موظف`);rosView()}
 function empAdd(){const sv=can('salaries');
-  $('#modc').innerHTML=`<h3 style="font-size:18px;margin:0 0 8px">إضافة موظف</h3><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px"><div class="fld">الكود<input id="ea_id"></div><div class="fld">الاسم *<input id="ea_n"></div><div class="fld">القسم<input id="ea_d"></div><div class="fld">الوردية<select id="ea_sh"><option value="">بدون وردية (دوام افتراضي)</option>${S.shifts.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>${sv?'<div class="fld">الراتب الثابت (شهري)<input type="number" min="0" id="ea_sal"></div><div class="fld">التأمينات (شهري)<input type="number" min="0" id="ea_ins"></div>':''}<div class="fld">تاريخ التعيين<input type="date" id="ea_hd"></div></div><div class="note" id="ea_msg" style="margin-top:8px"></div><div class="btns" style="margin-top:12px"><button class="pri" id="ea_save">💾 حفظ</button><button id="ea_c">إلغاء</button></div>`;
+  $('#modc').innerHTML=`<h3 style="font-size:18px;margin:0 0 8px">إضافة موظف</h3><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px"><div class="fld">الكود<input id="ea_id"></div><div class="fld">الاسم *<input id="ea_n"></div><div class="fld">القسم<input id="ea_d"></div><div class="fld">الوردية<select id="ea_sh"><option value="">بدون وردية (دوام افتراضي)</option>${S.shifts.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>${sv?'<div class="fld">الراتب الثابت (شهري)<input type="number" min="0" id="ea_sal"></div><div class="fld">التأمينات (شهري)<input type="number" min="0" id="ea_ins"></div>':''}<div class="fld">تاريخ التعيين<input type="date" id="ea_hd"></div></div><div class="note" id="ea_msg" style="margin-top:8px"></div><div class="btns" style="margin-top:12px"><button class="pri" id="ea_save">💾 حفظ</button>${fpOn()?'<button id="ea_fp">حفظ وتسجيل البصمة</button>':''}<button id="ea_c">إلغاء</button></div>`;
   $('#mod').classList.add('on');$('#ea_c').onclick=()=>$('#mod').classList.remove('on');
-  $('#ea_save').onclick=()=>{const n=$('#ea_n').value.trim(),id=$('#ea_id').value.trim(),er=m=>{$('#ea_msg').textContent=m;$('#ea_msg').style.color='var(--bad)'};if(!n)return er('اسم الموظف مطلوب');if(findEmp(id,n))return er('هذا الموظف موجود بالفعل');
+  const save=fp=>{const n=$('#ea_n').value.trim(),id=$('#ea_id').value.trim(),er=m=>{$('#ea_msg').textContent=m;$('#ea_msg').style.color='var(--bad)'};if(!n)return er('اسم الموظف مطلوب');if(findEmp(id,n))return er('هذا الموظف موجود بالفعل');
+    if(fp&&!/^\d{1,9}$/.test(id))return er('تسجيل البصمة يحتاج كود أرقام فقط (نفس رقم الموظف على الجهاز). أول كود متاح: '+nextCode());
+    if(fp&&!devCfg().ip)return er('اضبط عنوان IP الجهاز أولًا من: الإعدادات ← جهاز البصمة، أو اضغط «حفظ» وسجّل البصمة لاحقًا');
     S.ros.unshift({id,name:n,dept:$('#ea_d').value.trim()||'غير محدد',sh:$('#ea_sh').value,sal:sv?Math.max(0,+$('#ea_sal').value||0):0,ins:sv?Math.max(0,+$('#ea_ins').value||0):0,rate:'',ab:'',hd:$('#ea_hd').value});
-    SEL.ros.clear();saveRos();logA('إضافة موظف: '+n);$('#mod').classList.remove('on');toast('تمت إضافة الموظف');rosView()}}
+    SEL.ros.clear();saveRos();logA('إضافة موظف: '+n);$('#mod').classList.remove('on');toast('تمت إضافة الموظف');rosView();if(fp){const e=findEmp(id,n);if(e)fpEnroll(e,true)}};
+  $('#ea_save').onclick=()=>save(false);if($('#ea_fp'))$('#ea_fp').onclick=()=>save(true)}
 function saveCo(){Object.assign(S.co,S.cod);LS.set('att_co',S.co);applyBrand();logA('حفظ بيانات الشركة');S.cod={};setDirty('co',false);toast('تم حفظ بيانات الشركة');setCo()}
 function fillPc(){$('#pc_rate').value=S.pc.rate||'';$('#pc_cur').value=S.pc.cur;$('#pc_abs').value=S.pc.abs;$('#pc_div').value=S.pc.div;$('#pc_ot').value=S.pc.ot||'';$('#pc_ot2').value=S.pc.ot2||''}
 function savePcNow(){const div=+$('#pc_div').value||30;if(div<1||div>31)return toast('عدد أيام الشهر بين 1 و31');

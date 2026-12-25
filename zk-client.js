@@ -7,6 +7,7 @@ const sec = require('./zk-secure');
 
 const C = {
   CONNECT: 1000, EXIT: 1001, AUTH: 1102, AUTH_EXT: 1106, OPTIONS_WRQ: 12, REG_EVENT: 500,
+  START_VERIFY: 60, START_ENROLL: 61, CANCEL_CAPTURE: 62, EV_FINGER: 2, EV_ENROLL: 8, EV_SCORE: 256,
   ACK_OK: 2000, ACK_ERROR: 2001, ACK_DATA: 2002, ACK_UNAUTH: 2005, ACK_LOCK: 2032, ACK_SECURE: 6001,
   SEC_KEY: 10063, SEC_SECRET: 10064, SEC_CONFIRM: 10065,
   PREPARE_DATA: 1500, DATA: 1501, FREE_DATA: 1502, PREP_BUF: 1503, READ_BUF: 1504,
@@ -97,7 +98,7 @@ class ZKClient {
     Object.assign(this, { ip, port, commKey: Number(commKey) || 0, enc, timeout });
     this.sock = null; this.buf = Buffer.alloc(0); this.waiter = null; this.err = null;
     this.session = 0; this.reply = USHRT - 1; this.userSize = 72;
-    this.aes = null; this.secure = false; this.stale = false;
+    this.aes = null; this.secure = false; this.stale = false; this.events = null;
   }
 
   // ----- الاتصال -----
@@ -115,7 +116,9 @@ class ZKClient {
     });
   }
   _wake() { const w = this.waiter; if (w) { this.waiter = null; w(); } }
-  async _frame(timeout) {
+  // wantEvent=true: ينتظر حدثًا لحظيًا من الجهاز (تسجيل البصمة) بدل رد أمر
+  async _frame(timeout, wantEvent) {
+    if (wantEvent && this.events && this.events.length) return this.events.shift();
     const limit = Date.now() + (timeout || this.timeout);
     for (;;) {
       // ابحث عن بداية الحزمة
@@ -130,8 +133,14 @@ class ZKClient {
             if (!this.aes) throw new ZKError('PROTO', 'encrypted frame before key');
             try { b = sec.decryptBody(this.aes, b); } catch (e) { throw new ZKError('PROTO', 'decrypt: ' + e.message); }
           }
-          if (b.readUInt16LE(0) === C.REG_EVENT) continue;          // حدث لحظي من الجهاز (بصمة الآن) وليس رد الأمر
-          return { cmd: b.readUInt16LE(0), session: b.readUInt16LE(4), reply: b.readUInt16LE(6), data: Buffer.from(b.subarray(8)) };
+          const fr = { cmd: b.readUInt16LE(0), session: b.readUInt16LE(4), reply: b.readUInt16LE(6), data: Buffer.from(b.subarray(8)) };
+          if (fr.cmd === C.REG_EVENT) {                              // حدث لحظي من الجهاز (بصمة الآن) وليس رد الأمر
+            if (wantEvent) return fr;
+            if (this.events) this.events.push(fr);
+            continue;
+          }
+          if (wantEvent) continue;
+          return fr;
         }
       }
       if (this.err) throw this.err;
@@ -330,6 +339,55 @@ class ZKClient {
     const f = await this.exec(C.USER_WRQ, d);
     if (f.cmd !== C.ACK_OK) throw new ZKError('REJECTED', 'set user ' + f.cmd);
     await this.exec(C.REFRESH).catch(() => {});
+  }
+
+  // تسجيل بصمة موظف موجود على الجهاز: الجهاز يدخل وضع التسجيل ويطلب الإصبع 3 مرات.
+  // finger من 0 إلى 9 (0 خنصر اليسرى … 4 إبهام اليسرى، 5 إبهام اليمنى … 9 خنصر اليمنى)
+  async enroll({ userId, finger = 6, onProgress = () => {}, isCancelled = () => false, idleMs = 60000, maxMs = 150000 }) {
+    await this._fresh();
+    const before = (await this.sizes()).fingers;
+    const quiet = (cmd, data) => this.exec(cmd, data, 4000).catch((e) => { if (e.code === 'NET') throw e; return null; });
+    const flags = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n, 0); return b; };
+    let out = null, samples = 0;
+    this.events = [];
+    try {
+      await quiet(C.CANCEL_CAPTURE);
+      await quiet(C.REG_EVENT, flags(0xFFFF));
+      const d = Buffer.alloc(26); cstr(String(userId), 24).copy(d, 0); d[24] = finger; d[25] = 1;
+      this.events = [];
+      const f = await this.exec(C.START_ENROLL, d);
+      if (f.cmd !== C.ACK_OK) throw new ZKError('ENROLL', 'start enroll ' + f.cmd);
+      onProgress({ step: 'ready', samples });
+      const end = Date.now() + maxMs; let last = Date.now();
+      while (!out) {
+        if (isCancelled()) { out = { ok: false, reason: 'cancelled' }; break; }
+        if (Date.now() > end || Date.now() - last > idleMs) { out = { ok: false, reason: 'timeout' }; break; }
+        let ev; try { ev = await this._frame(500, true); } catch (e) { if (e.code === 'TIMEOUT') continue; throw e; }
+        this._ackEvent();
+        if (ev.session === C.EV_FINGER) { last = Date.now(); onProgress({ step: 'finger', samples }); }
+        else if (ev.session === C.EV_SCORE) {
+          last = Date.now(); const good = ev.data.length > 0 && ev.data[0] === 100;
+          if (good) samples = Math.min(3, samples + 1);
+          onProgress({ step: good ? 'sample' : 'bad', samples });
+        } else if (ev.session === C.EV_ENROLL) {
+          const code = ev.data.length >= 2 ? ev.data.readUInt16LE(0) : -1;
+          out = code === 0 ? { ok: true } : { ok: false, reason: code === 5 ? 'duplicate' : 'failed', code };
+        }
+      }
+    } finally {                                                     // إرجاع الجهاز لوضع الحضور العادي في كل الحالات
+      this.events = null;
+      if (this.sock && !this.sock.destroyed) {
+        await quiet(C.CANCEL_CAPTURE).catch(() => {}); await quiet(C.REG_EVENT, flags(0)).catch(() => {});
+        await quiet(C.REFRESH).catch(() => {}); await quiet(C.START_VERIFY).catch(() => {});
+      }
+    }
+    // بعض الأجهزة لا ترسل حدث النتيجة: زيادة عدد البصمات على الجهاز تعني أن التسجيل نجح
+    if (!out.ok && out.reason !== 'duplicate') { try { if ((await this.sizes()).fingers > before) out = { ok: true }; } catch { /* تبقى النتيجة كما هي */ } }
+    return { ...out, samples };
+  }
+  _ackEvent() {
+    if (this.secure) this.sock.write(sec.encryptFrame(this.aes, secureBody(C.ACK_OK, Buffer.alloc(0), this.session, 0)));
+    else this.sock.write(packet(C.ACK_OK, Buffer.alloc(0), this.session, USHRT - 1));
   }
 
   async getTime() {

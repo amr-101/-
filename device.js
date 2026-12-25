@@ -28,6 +28,7 @@ function explain(e, ip, port) {
   if (code === 'AUTH') message = 'الجهاز رفض كلمة الاتصال (Comm Key). راجعها من قائمة الجهاز: Menu ← Comm ← Comm Key (الافتراضي 0 يعني بدون كلمة).';
   else if (code === 'LOCKED') message = 'الجهاز أقفل محاولات الدخول مؤقتًا بسبب كلمة اتصال (Comm Key) غلط. راجع الكلمة من قائمة الجهاز، أعد تشغيل الجهاز، ثم جرّب مرة أخرى.';
   else if (code === 'NET' || code === 'TIMEOUT' || /ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNREFUSED|ECONNRESET|ENOTFOUND/i.test(m)) message = `تعذر الوصول إلى جهاز البصمة على ${ip}:${port}. تأكد أن الجهاز شغّال ومتصل بنفس الشبكة، وأن رقم IP والمنفذ (الافتراضي 4370) صحيحين، وأن جدار الحماية لا يمنع الاتصال.`;
+  else if (code === 'ENROLL') message = 'الجهاز رفض بدء تسجيل البصمة. ممكن يكون الإصبع ده متسجل للموظف من قبل (اختر إصبعًا آخر)، أو الجهاز مفتوح على القائمة، أو الموديل لا يدعم التسجيل من الكمبيوتر.' + ` [كود التشخيص: ${m.slice(0, 120)}]`;
   else if (code === 'REJECTED') message = 'الجهاز رفض العملية (ممكن تكون سعة الموظفين امتلأت أو الجهاز مشغول). جرّب مرة أخرى.';
   else if (code === 'PROTO' || code === 'UNSUPPORTED') message = 'الجهاز ردّ بشكل غير متوقع (ممكن يكون موديل أو إصدار برنامج مختلف عن المدعوم). استخدم «مراقبة مجلد التصدير» أو «رفع ملف حضور» بدلًا من الربط المباشر.' + ` [كود التشخيص: ${m.replace(/\s+/g, ' ').slice(0, 120)}]`;
   return { ok: false, message, detail: m.replace(/\s+/g, ' ').slice(0, 200) };
@@ -107,6 +108,45 @@ const pushUsers = (cfg, list) => run(cfg, async (z) => {
   return r;
 });
 
+// تسجيل بصمة موظف: يضيفه للجهاز لو مش موجود، ثم يضع الجهاز في وضع التسجيل
+let enrolling = null;
+const plain = (s) => String(s || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[\s_\-.]+/g, '');
+const ENROLL_MSG = {
+  cancelled: 'تم إلغاء تسجيل البصمة.',
+  timeout: 'انتهى الوقت ولم يتم تسجيل البصمة. تأكد أن الموظف واقف أمام الجهاز ثم أعد المحاولة.',
+  duplicate: 'البصمة دي متسجلة على الجهاز قبل كده. جرّب إصبعًا آخر.',
+  failed: 'الجهاز لم يقبل البصمة. امسح الإصبع والحساس وأعد المحاولة، أو جرّب إصبعًا آخر.'
+};
+async function enroll(cfg, u, onProgress) {
+  const userId = String((u && u.userId) || '').trim(), name = String((u && u.name) || '').trim() || userId, finger = Math.round(+(u && u.finger));
+  if (!/^\d{1,9}$/.test(userId)) return { ok: false, message: 'الكود لازم يكون أرقام فقط (حتى 9 أرقام) حتى يقبله الجهاز.' };
+  if (!(finger >= 0 && finger <= 9)) return { ok: false, message: 'اختر الإصبع أولًا.' };
+  if (enrolling) return { ok: false, message: 'يوجد تسجيل بصمة شغّال الآن. انتظر حتى ينتهي أو ألغِه.' };
+  const job = enrolling = { cancelled: false };
+  const say = (p) => { try { if (onProgress) onProgress(p); } catch { /* ignore */ } };
+  try {
+    return await run(cfg, async (z) => {
+      say({ step: 'connect', samples: 0 });
+      const { users, sizes } = await z.getUsers();
+      const same = (a) => String(a).replace(/^0+(?=\d)/, '') === userId.replace(/^0+(?=\d)/, '');
+      const ex = users.find((x) => same(x.userId));
+      if (ex) {
+        const a = plain(ex.name), b = plain(name);
+        if (!u.force && a && !/^nn/.test(a) && !b.startsWith(a) && !a.startsWith(b)) return { ok: false, conflict: true, deviceName: ex.name, message: `الكود ${userId} مسجّل على الجهاز باسم «${ex.name}».` };
+      } else {
+        if (sizes.usersCap && users.length >= sizes.usersCap) return { ok: false, message: 'سعة الموظفين في الجهاز ممتلئة.' };
+        const uid = users.reduce((m, x) => Math.max(m, x.uid), 0) + 1;
+        if (uid > 65535) return { ok: false, message: 'تجاوز أقصى رقم داخلي للجهاز.' };
+        await z.setUser({ uid, userId, name, existing: null });
+      }
+      if (job.cancelled) return { ok: false, reason: 'cancelled', added: !ex, message: ENROLL_MSG.cancelled };
+      const r = await z.enroll({ userId: ex ? String(ex.userId) : userId, finger, onProgress: say, isCancelled: () => job.cancelled });
+      return { ...r, added: !ex, message: r.ok ? 'تم تسجيل البصمة على الجهاز.' : (ENROLL_MSG[r.reason] || ENROLL_MSG.failed) + (r.code != null && r.reason === 'failed' ? ` [كود ${r.code}]` : '') };
+    });
+  } finally { enrolling = null; }
+}
+const enrollCancel = () => { if (enrolling) enrolling.cancelled = true; return { ok: true }; };
+
 const syncTime = (cfg) => run(cfg, async (z) => {
   const before = await z.getTime().catch(() => null);
   await z.setTime(new Date());
@@ -154,6 +194,8 @@ function init(winGetter) {
   ipcMain.handle('device-pull', (_e, cfg) => pull(cfg));
   ipcMain.handle('device-users', (_e, cfg) => getUsers(cfg));
   ipcMain.handle('device-push', (_e, cfg, list) => pushUsers(cfg, list));
+  ipcMain.handle('device-enroll', (e, cfg, u) => enroll(cfg, u, (p) => { if (!e.sender.isDestroyed()) e.sender.send('enroll-progress', p); }));
+  ipcMain.handle('device-enroll-cancel', () => enrollCancel());
   ipcMain.handle('device-sync-time', (_e, cfg) => syncTime(cfg));
   ipcMain.handle('watch-get', () => watchState());
   ipcMain.handle('watch-choose', async (e) => {
@@ -183,4 +225,4 @@ function init(winGetter) {
   }
 }
 
-module.exports = { init, _test: { explain, cleanTarget, pull, test, getUsers, pushUsers, syncTime, stopWatch } };
+module.exports = { init, _test: { explain, cleanTarget, pull, test, getUsers, pushUsers, syncTime, enroll, enrollCancel, stopWatch } };
