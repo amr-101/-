@@ -26,9 +26,10 @@ function explain(e, ip, port) {
   const code = e && e.code, m = String((e && (e.message || e.code)) || e || '');
   let message = 'تعذر الاتصال بجهاز البصمة.';
   if (code === 'AUTH') message = 'الجهاز رفض كلمة الاتصال (Comm Key). راجعها من قائمة الجهاز: Menu ← Comm ← Comm Key (الافتراضي 0 يعني بدون كلمة).';
+  else if (code === 'LOCKED') message = 'الجهاز أقفل محاولات الدخول مؤقتًا بسبب كلمة اتصال (Comm Key) غلط. راجع الكلمة من قائمة الجهاز، أعد تشغيل الجهاز، ثم جرّب مرة أخرى.';
   else if (code === 'NET' || code === 'TIMEOUT' || /ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNREFUSED|ECONNRESET|ENOTFOUND/i.test(m)) message = `تعذر الوصول إلى جهاز البصمة على ${ip}:${port}. تأكد أن الجهاز شغّال ومتصل بنفس الشبكة، وأن رقم IP والمنفذ (الافتراضي 4370) صحيحين، وأن جدار الحماية لا يمنع الاتصال.`;
   else if (code === 'REJECTED') message = 'الجهاز رفض العملية (ممكن تكون سعة الموظفين امتلأت أو الجهاز مشغول). جرّب مرة أخرى.';
-  else if (code === 'PROTO' || code === 'UNSUPPORTED') message = 'الجهاز ردّ بشكل غير متوقع (ممكن يكون موديل أو إصدار برنامج مختلف عن المدعوم). استخدم «مراقبة مجلد التصدير» أو «رفع ملف حضور» بدلًا من الربط المباشر.';
+  else if (code === 'PROTO' || code === 'UNSUPPORTED') message = 'الجهاز ردّ بشكل غير متوقع (ممكن يكون موديل أو إصدار برنامج مختلف عن المدعوم). استخدم «مراقبة مجلد التصدير» أو «رفع ملف حضور» بدلًا من الربط المباشر.' + ` [كود التشخيص: ${m.replace(/\s+/g, ' ').slice(0, 120)}]`;
   return { ok: false, message, detail: m.replace(/\s+/g, ' ').slice(0, 200) };
 }
 
@@ -53,7 +54,7 @@ const test = (cfg) => run(cfg, async (z) => {
   const sz = await z.sizes();
   let time = null; try { time = await z.getTime(); } catch { /* بعض الموديلات */ }
   const diff = time ? Math.round((Date.parse(fmt(new Date()).replace(' ', 'T')) - Date.parse(time.replace(' ', 'T'))) / 60000) : null;
-  return { ok: true, message: 'تم الاتصال بالجهاز بنجاح.', users: sz.users, logs: sz.records, usersCap: sz.usersCap, recCap: sz.recCap, time, diffMin: diff };
+  return { ok: true, message: z.secure ? 'تم الاتصال بالجهاز بنجاح (اتصال مشفّر).' : 'تم الاتصال بالجهاز بنجاح.', users: sz.users, logs: sz.records, usersCap: sz.usersCap, recCap: sz.recCap, time, diffMin: diff };
 });
 
 const pull = (cfg) => run(cfg, async (z) => {

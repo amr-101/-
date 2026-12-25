@@ -1,17 +1,20 @@
 // zk-client.js — عميل بروتوكول أجهزة ZKTeco عبر TCP (منفذ 4370) بدون أي مكتبة خارجية.
 // يدعم: كلمة الاتصال (Comm Key)، قراءة الموظفين والحضور، إضافة/تعديل موظف، ضبط الوقت.
+// الأجهزة الحديثة التي ترد بالكود 6001 تُفتح معها جلسة مشفّرة تلقائيًا (zk-secure.js).
 // التفاصيل (ترتيب البايتات، الـ checksum، تشفير الـ Comm Key، أحجام السجلات) مطابقة لمشروع pyzk المفتوح المصدر.
 const net = require('net');
+const sec = require('./zk-secure');
 
 const C = {
-  CONNECT: 1000, EXIT: 1001, AUTH: 1102,
-  ACK_OK: 2000, ACK_ERROR: 2001, ACK_DATA: 2002, ACK_UNAUTH: 2005,
+  CONNECT: 1000, EXIT: 1001, AUTH: 1102, AUTH_EXT: 1106, OPTIONS_WRQ: 12, REG_EVENT: 500,
+  ACK_OK: 2000, ACK_ERROR: 2001, ACK_DATA: 2002, ACK_UNAUTH: 2005, ACK_LOCK: 2032, ACK_SECURE: 6001,
+  SEC_KEY: 10063, SEC_SECRET: 10064, SEC_CONFIRM: 10065,
   PREPARE_DATA: 1500, DATA: 1501, FREE_DATA: 1502, PREP_BUF: 1503, READ_BUF: 1504,
   USER_WRQ: 8, USERTEMP_RRQ: 9, ATTLOG_RRQ: 13, GET_SIZES: 50, GET_TIME: 201, SET_TIME: 202, REFRESH: 1013,
   FCT_USER: 5
 };
 const USHRT = 65535;
-const MAGIC1 = 0x5050, MAGIC2 = 0x7d82;
+const MAGIC1 = 0x5050, MAGIC2 = 0x7d82, MAGIC_SEC = 0x7c83;
 
 class ZKError extends Error { constructor(code, msg) { super(msg || code); this.code = code; } }
 
@@ -45,6 +48,15 @@ function packet(cmd, data, session, reply) {
   const body = Buffer.concat([h, data]);
   const top = Buffer.alloc(8); top.writeUInt16LE(MAGIC1, 0); top.writeUInt16LE(MAGIC2, 2); top.writeUInt32LE(body.length, 4);
   return Buffer.concat([top, body]);
+}
+
+// جسم الحزمة في الجلسة المشفّرة: الـ checksum على نفس الرقم المرسل فعليًا
+function secureBody(cmd, data, session, reply) {
+  const h = Buffer.alloc(8); h.writeUInt16LE(cmd, 0); h.writeUInt16LE(session, 4); h.writeUInt16LE(reply, 6);
+  const b = Buffer.concat([h, data]); let c = 0;
+  for (let i = 0; i < b.length; i += 2) c += b[i] | ((b[i + 1] || 0) << 8);
+  while (c > USHRT) c = (c & USHRT) + Math.floor(c / 65536);
+  b.writeUInt16LE(~c & USHRT, 2); return b;
 }
 
 // ---------- الوقت ----------
@@ -85,6 +97,7 @@ class ZKClient {
     Object.assign(this, { ip, port, commKey: Number(commKey) || 0, enc, timeout });
     this.sock = null; this.buf = Buffer.alloc(0); this.waiter = null; this.err = null;
     this.session = 0; this.reply = USHRT - 1; this.userSize = 72;
+    this.aes = null; this.secure = false; this.stale = false;
   }
 
   // ----- الاتصال -----
@@ -105,12 +118,18 @@ class ZKClient {
     const limit = Date.now() + (timeout || this.timeout);
     for (;;) {
       // ابحث عن بداية الحزمة
-      while (this.buf.length >= 4 && !(this.buf.readUInt16LE(0) === MAGIC1 && this.buf.readUInt16LE(2) === MAGIC2)) this.buf = this.buf.subarray(1);
+      while (this.buf.length >= 4 && !(this.buf.readUInt16LE(0) === MAGIC1 && (this.buf.readUInt16LE(2) === MAGIC2 || this.buf.readUInt16LE(2) === MAGIC_SEC))) this.buf = this.buf.subarray(1);
       if (this.buf.length >= 8) {
         const len = this.buf.readUInt32LE(4);
         if (len < 8 || len > 64 * 1024 * 1024) throw new ZKError('PROTO', 'bad length ' + len);
         if (this.buf.length >= 8 + len) {
-          const b = this.buf.subarray(8, 8 + len); this.buf = this.buf.subarray(8 + len);
+          const enc = this.buf.readUInt16LE(2) === MAGIC_SEC;
+          let b = this.buf.subarray(8, 8 + len); this.buf = this.buf.subarray(8 + len);
+          if (enc) {
+            if (!this.aes) throw new ZKError('PROTO', 'encrypted frame before key');
+            try { b = sec.decryptBody(this.aes, b); } catch (e) { throw new ZKError('PROTO', 'decrypt: ' + e.message); }
+          }
+          if (b.readUInt16LE(0) === C.REG_EVENT) continue;          // حدث لحظي من الجهاز (بصمة الآن) وليس رد الأمر
           return { cmd: b.readUInt16LE(0), session: b.readUInt16LE(4), reply: b.readUInt16LE(6), data: Buffer.from(b.subarray(8)) };
         }
       }
@@ -121,20 +140,24 @@ class ZKClient {
   }
   async _send(cmd, data = Buffer.alloc(0)) {
     if (!this.sock || this.sock.destroyed) throw this.err || new ZKError('NET', 'not connected');
+    if (this.secure) { this.reply = (this.reply + 1) & USHRT; this.sock.write(sec.encryptFrame(this.aes, secureBody(cmd, data, this.session, this.reply))); return; }
     this.sock.write(packet(cmd, data, this.session, this.reply));
   }
+  _sync(f) { if (!this.secure) this.reply = f.reply; }          // الجلسة المشفّرة تعدّ أرقام الأوامر محليًا
   async exec(cmd, data, timeout) {
     await this._send(cmd, data);
     const f = await this._frame(timeout);
-    this.reply = f.reply;
+    this._sync(f);
     return f;
   }
 
   async connect() {
+    this.buf = Buffer.alloc(0); this.err = null; this.aes = null; this.secure = false; this.stale = false;
     this.sock = await this._open();
     this.session = 0; this.reply = USHRT - 1;
     let f = await this.exec(C.CONNECT);
     this.session = f.session;
+    if (f.cmd === C.ACK_SECURE) { await this._secure(); return this; }
     if (f.cmd === C.ACK_UNAUTH) {
       f = await this.exec(C.AUTH, makeCommKey(this.commKey, this.session));
       if (f.cmd === C.ACK_UNAUTH || f.cmd === C.ACK_ERROR) throw new ZKError('AUTH', 'comm key rejected');
@@ -142,6 +165,30 @@ class ZKClient {
     if (f.cmd !== C.ACK_OK) throw new ZKError('PROTO', 'connect response ' + f.cmd);
     return this;
   }
+  // جلسة مشفّرة للأجهزة الحديثة
+  async _secure() {
+    const step = async (cmd, data) => { const f = await this.exec(cmd, data); if (f.cmd !== C.ACK_OK) throw new ZKError('PROTO', `secure step ${cmd}: ${f.cmd}`); return f.data; };
+    const guard = (name, fn) => { try { return fn(); } catch (e) { throw new ZKError('PROTO', `secure ${name}: ${e.message}`); } };
+    const kp = this.keyPair || (this.keyPair = await sec.newKeyPair());
+    const d1 = await step(C.SEC_KEY, sec.helloPayload(kp.publicKey));
+    const devKey = guard('device key', () => sec.readDeviceKey(d1));
+    const mine = sec.newSecret();
+    const d2 = await step(C.SEC_SECRET, guard('secret', () => sec.secretPayload(devKey, mine)));
+    const peer = guard('peer secret', () => sec.readPeerSecret(kp.privateKey, d2));
+    this.aes = sec.sessionKey(mine, peer);
+    await step(C.SEC_CONFIRM, Buffer.alloc(4));
+    this.secure = true;
+    await new Promise((r) => setTimeout(r, 50));
+    // كلمة الاتصال: الطريقة القديمة أولًا ثم الجديدة (محاولة واحدة لكل منهما حتى لا يُقفل الجهاز)
+    let f = await this.exec(C.AUTH, makeCommKey(this.commKey, this.session));
+    if (f.cmd !== C.ACK_OK && f.cmd !== C.ACK_LOCK) f = await this.exec(C.AUTH_EXT, sec.extAuth(this.commKey));
+    if (f.cmd === C.ACK_LOCK) throw new ZKError('LOCKED', 'auth locked 2032');
+    if (f.cmd !== C.ACK_OK) throw new ZKError('AUTH', 'comm key rejected ' + f.cmd);
+    await this.exec(C.OPTIONS_WRQ, Buffer.from('SDKBuild=1\0', 'latin1'));     // تعريف العميل كما تفعل أداة الشركة؛ الرفض لا يمنع القراءة
+  }
+  async _reopen() { await this.close(); await this.connect(); }
+  // في الجلسة المشفّرة، بعد أي قراءة كبيرة نفتح اتصالًا جديدًا حتى لا تختلط الردود
+  async _fresh() { if (this.stale) await this._reopen(); }
   async close() {
     try { if (this.sock && !this.sock.destroyed) { await this._send(C.EXIT); await this._frame(1500).catch(() => {}); } } catch { /* ignore */ }
     try { if (this.sock) this.sock.destroy(); } catch { /* ignore */ }
@@ -149,37 +196,69 @@ class ZKClient {
 
   // ----- قراءة البيانات -----
   async sizes() {
+    await this._fresh();
     const f = await this.exec(C.GET_SIZES);
-    if (f.cmd !== C.ACK_OK || f.data.length < 80) throw new ZKError('PROTO', 'sizes ' + f.cmd);
+    if (![C.ACK_OK, C.ACK_DATA, C.DATA].includes(f.cmd) || f.data.length < 80) throw new ZKError('PROTO', 'sizes ' + f.cmd);
     const g = (i) => f.data.readInt32LE(i * 4);
     return { users: g(4), fingers: g(6), records: g(8), cards: g(12), fingersCap: g(14), usersCap: g(15), recCap: g(16) };
+  }
+  // يجمع بيانات أُعلن عنها بـ PREPARE_DATA ثم وصلت في حزمة أو أكثر
+  async _collect(f) {
+    if (f.data.length < 4) throw new ZKError('PROTO', 'prepare length ' + f.data.length);
+    const want = f.data.readUInt32LE(0), parts = []; let got = 0;
+    while (got < want) {
+      f = await this._frame();
+      if (f.cmd !== C.DATA && f.cmd !== C.ACK_DATA) throw new ZKError('PROTO', 'chunk data ' + f.cmd);
+      parts.push(f.data); got += f.data.length;
+    }
+    f = await this._frame(this.secure ? 1500 : undefined).catch((e) => { if (this.secure && e.code === 'TIMEOUT') return null; throw e; });   // ACK_OK الختامي
+    if (f && f.cmd !== C.ACK_OK) throw new ZKError('PROTO', 'chunk end ' + f.cmd);
+    return Buffer.concat(parts);
   }
   async _chunk(start, size) {
     const d = Buffer.alloc(8); d.writeInt32LE(start, 0); d.writeInt32LE(size, 4);
     await this._send(C.READ_BUF, d);
     let f = await this._frame();
-    this.reply = f.reply;
-    if (f.cmd === C.DATA) return f.data;                       // الرد كله في حزمة واحدة
+    if (this.secure) for (let i = 0; i < 3 && f.cmd === C.ACK_OK && !f.data.length; i++) f = await this._frame();   // تأكيد متأخر من الجزء السابق
+    this._sync(f);
+    if (f.cmd === C.DATA || (this.secure && f.cmd === C.ACK_DATA)) return f.data;   // الرد كله في حزمة واحدة
     if (f.cmd !== C.PREPARE_DATA) throw new ZKError('PROTO', 'chunk response ' + f.cmd);
-    const want = f.data.readUInt32LE(0), parts = []; let got = 0;
-    while (got < want) {
-      f = await this._frame();
-      if (f.cmd !== C.DATA) throw new ZKError('PROTO', 'chunk data ' + f.cmd);
-      parts.push(f.data); got += f.data.length;
-    }
-    f = await this._frame();                                   // ACK_OK الختامي
-    if (f.cmd !== C.ACK_OK) throw new ZKError('PROTO', 'chunk end ' + f.cmd);
-    return Buffer.concat(parts);
+    return this._collect(f);
   }
-  async _readBuffer(cmd, fct) {
+  async _buffered(cmd, fct) {
     const d = Buffer.alloc(11); d.writeInt8(1, 0); d.writeInt16LE(cmd, 1); d.writeInt32LE(fct, 3); d.writeInt32LE(0, 7);
     const f = await this.exec(C.PREP_BUF, d);
-    if (f.cmd === C.DATA) return f.data;                       // بيانات صغيرة داخل الرد
-    if (f.cmd !== C.ACK_OK) throw new ZKError('PROTO', 'prepare ' + f.cmd);
-    const size = f.data.readUInt32LE(1), MAX = 0xFFC0, parts = [];
-    for (let s = 0; s < size; s += MAX) parts.push(await this._chunk(s, Math.min(MAX, size - s)));
+    if (f.cmd === C.DATA || (this.secure && f.cmd === C.ACK_DATA)) return f.data;   // بيانات صغيرة داخل الرد
+    if (f.cmd !== C.ACK_OK && !(this.secure && f.cmd === C.PREPARE_DATA)) throw new ZKError('PROTO', 'prepare ' + f.cmd);
+    if (f.data.length < 5) throw new ZKError('PROTO', 'prepare length ' + f.data.length);
+    const size = f.data.readUInt32LE(1), MAX = this.secure ? 16384 : 0xFFC0, parts = []; let s = 0;
+    if (size > 128 * 1024 * 1024) throw new ZKError('PROTO', 'prepare size ' + size);
+    while (s < size) {
+      const p = await this._chunk(s, Math.min(MAX, size - s));
+      if (!p.length) throw new ZKError('PROTO', `empty chunk at ${s}/${size}`);
+      parts.push(p); s += p.length;
+    }
     await this.exec(C.FREE_DATA).catch(() => {});
     return Buffer.concat(parts);
+  }
+  // الطريقة المباشرة: الأمر نفسه ثم PREPARE_DATA ← DATA ← ACK_OK (بعض الإصدارات لا تدعم القراءة عبر الـ buffer)
+  async _direct(cmd, fct) {
+    const f = await this.exec(cmd, fct ? Buffer.from([fct]) : Buffer.alloc(0));
+    if (f.cmd === C.DATA || f.cmd === C.ACK_DATA) return f.data;
+    if (f.cmd === C.ACK_OK) return f.data;
+    if (f.cmd !== C.PREPARE_DATA) throw new ZKError('PROTO', `read ${cmd}: ${f.cmd}`);
+    const raw = await this._collect(f);
+    await this.exec(C.FREE_DATA).catch(() => {});
+    return raw;
+  }
+  async _readBuffer(cmd, fct) {
+    await this._fresh();
+    try { return await this._buffered(cmd, fct); }
+    catch (e) {
+      if (e.code !== 'PROTO') throw e;
+      try { await this._reopen(); return await this._direct(cmd, fct); }
+      catch (e2) { throw new ZKError(e2.code || 'PROTO', `${e.message} / ${e2.message}`); }
+    } finally { if (this.secure) this.stale = true; }
   }
 
   async getUsers() {
@@ -217,7 +296,9 @@ class ZKClient {
     const byUid = new Map(users.map((u) => [u.uid, u.userId]));
     const raw = await this._readBuffer(C.ATTLOG_RRQ, 0);
     if (raw.length < 4) return { logs: [], sizes: sz };
-    const total = raw.readUInt32LE(0), rs = Math.floor(total / sz.records), logs = [];
+    const total = raw.readUInt32LE(0), logs = [];
+    let rs = Math.floor(total / sz.records);
+    if (![8, 16].includes(rs) && rs < 40) { const n = raw.length - 4; rs = [40, 16, 8].find((k) => n % k === 0) || 0; }   // العدد تغيّر أثناء القراءة: نستنتج حجم السجل
     let o = 4;
     while (o + rs <= raw.length) {
       const r = raw.subarray(o, o + rs); o += rs;
@@ -231,6 +312,7 @@ class ZKClient {
 
   // إضافة/تعديل موظف. existing: السجل الحالي من الجهاز (لو موجود) للحفاظ على كلمة السر/الكارت/الصلاحية
   async setUser({ uid, userId, name, existing }) {
+    await this._fresh();
     const ex = existing || {};
     const priv = ex.privilege === 14 ? 14 : 0;
     let d;
@@ -249,12 +331,14 @@ class ZKClient {
   }
 
   async getTime() {
+    await this._fresh();
     const f = await this.exec(C.GET_TIME);
-    if (f.cmd !== C.ACK_OK || f.data.length < 4) throw new ZKError('PROTO', 'time ' + f.cmd);
+    if (![C.ACK_OK, C.ACK_DATA, C.DATA].includes(f.cmd) || f.data.length < 4) throw new ZKError('PROTO', 'time ' + f.cmd);
     return decodeTime(f.data.readUInt32LE(0));
   }
   async setTime(dt = new Date()) {
     const d = Buffer.alloc(4); d.writeUInt32LE(encodeTime(dt), 0);
+    await this._fresh();
     const f = await this.exec(C.SET_TIME, d);
     if (f.cmd !== C.ACK_OK) throw new ZKError('REJECTED', 'set time ' + f.cmd);
   }
@@ -265,4 +349,4 @@ async function withDevice(opts, fn) {
   try { await z.connect(); return await fn(z); } finally { await z.close(); }
 }
 
-module.exports = { ZKClient, ZKError, withDevice, makeCommKey, checksum, decodeTime, encodeTime, packet, C };
+module.exports = { ZKClient, ZKError, withDevice, makeCommKey, checksum, decodeTime, encodeTime, packet, secureBody, C };
