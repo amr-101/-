@@ -65,8 +65,9 @@ function rsaDecrypt(privateKey, data) {
 }
 const helloPayload = (publicKey) => toB64(dmc(wrap(3, Buffer.from(publicPem(publicKey), 'latin1'))));
 function readDeviceKey(data) {
-  const pem = unwrap(dmc(fromB64(data))).body.toString('latin1').replace(/\0+$/, '');
-  return crypto.createPublicKey({ key: pem, format: 'pem' });
+  const pem = unwrap(dmc(fromB64(data))).body.toString('latin1');
+  const der = Buffer.from(pem.replace(/-----[^-]+-----/g, '').replace(/[^A-Za-z0-9+/=]/g, ''), 'base64');
+  return crypto.createPublicKey({ key: der, format: 'der', type: /BEGIN RSA PUBLIC/.test(pem) ? 'pkcs1' : 'spki' });
 }
 const secretPayload = (deviceKey, secret) => toB64(crypto.publicEncrypt({ key: deviceKey, padding: crypto.constants.RSA_PKCS1_PADDING }, wrap(2, u32(secret))));
 function readPeerSecret(privateKey, data) {

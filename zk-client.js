@@ -105,11 +105,12 @@ class ZKClient {
     return new Promise((resolve, reject) => {
       const s = net.createConnection({ host: this.ip, port: this.port });
       let done = false;
+      this.cur = s;                       // أحداث أي اتصال قديم بعد إعادة الفتح تُهمل
       const t = setTimeout(() => { if (!done) { done = true; s.destroy(); reject(new ZKError('TIMEOUT', 'connect timeout')); } }, Math.min(this.timeout, 8000));
       s.once('connect', () => { if (done) return; done = true; clearTimeout(t); resolve(s); });
-      s.on('error', (e) => { this.err = new ZKError('NET', e.code || e.message); if (!done) { done = true; clearTimeout(t); reject(this.err); } else this._wake(); });
-      s.on('close', () => { if (!this.err) this.err = new ZKError('NET', 'closed'); this._wake(); });
-      s.on('data', (d) => { this.buf = Buffer.concat([this.buf, d]); this._wake(); });
+      s.on('error', (e) => { const er = new ZKError('NET', e.code || e.message); if (this.cur === s) this.err = er; if (!done) { done = true; clearTimeout(t); reject(er); } else if (this.cur === s) this._wake(); });
+      s.on('close', () => { if (this.cur !== s) return; if (!this.err) this.err = new ZKError('NET', 'closed'); this._wake(); });
+      s.on('data', (d) => { if (this.cur !== s) return; this.buf = Buffer.concat([this.buf, d]); this._wake(); });
       s.setNoDelay(true);
     });
   }
@@ -229,7 +230,8 @@ class ZKClient {
     const d = Buffer.alloc(11); d.writeInt8(1, 0); d.writeInt16LE(cmd, 1); d.writeInt32LE(fct, 3); d.writeInt32LE(0, 7);
     const f = await this.exec(C.PREP_BUF, d);
     if (f.cmd === C.DATA || (this.secure && f.cmd === C.ACK_DATA)) return f.data;   // بيانات صغيرة داخل الرد
-    if (f.cmd !== C.ACK_OK && !(this.secure && f.cmd === C.PREPARE_DATA)) throw new ZKError('PROTO', 'prepare ' + f.cmd);
+    if (f.cmd === C.PREPARE_DATA) { const raw = await this._collect(f); await this.exec(C.FREE_DATA).catch(() => {}); return raw; }   // الجهاز بدأ الإرسال مباشرة
+    if (f.cmd !== C.ACK_OK) throw new ZKError('PROTO', 'prepare ' + f.cmd);
     if (f.data.length < 5) throw new ZKError('PROTO', 'prepare length ' + f.data.length);
     const size = f.data.readUInt32LE(1), MAX = this.secure ? 16384 : 0xFFC0, parts = []; let s = 0;
     if (size > 128 * 1024 * 1024) throw new ZKError('PROTO', 'prepare size ' + size);
@@ -245,7 +247,7 @@ class ZKClient {
   async _direct(cmd, fct) {
     const f = await this.exec(cmd, fct ? Buffer.from([fct]) : Buffer.alloc(0));
     if (f.cmd === C.DATA || f.cmd === C.ACK_DATA) return f.data;
-    if (f.cmd === C.ACK_OK) return f.data;
+    if (f.cmd === C.ACK_OK && f.data.length > 4) return f.data;
     if (f.cmd !== C.PREPARE_DATA) throw new ZKError('PROTO', `read ${cmd}: ${f.cmd}`);
     const raw = await this._collect(f);
     await this.exec(C.FREE_DATA).catch(() => {});
